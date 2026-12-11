@@ -329,6 +329,34 @@ class Depth(io.ComfyNode):
         return io.NodeOutput(out)
 
 
+# ------------------------------------------------------------------ VRAM sequencing
+
+class FreeVram(io.ComfyNode):
+    """Passthrough that evicts resident models before the LTX sampler loads.
+
+    Wired into the LTX model chain with a dependency on Refine's selection,
+    so graph order guarantees SAM3 tracking + ViTMatte finished first.
+    ViTMatte/Depth already clear their own weights in Refine/Depth; the
+    remaining resident is the SAM3 patcher (and anything a previous run
+    left behind). unload_all_models evicts patchers; LTX, VAE and CLIP
+    reload on demand, so results are unchanged -- only the order of VRAM
+    ownership changes.
+    """
+
+    @classmethod
+    def define_schema(cls):
+        return _schema("ComfyProAlpha_FreeVram", [
+            io.Model.Input("model"),
+            io.Mask.Input("depends", optional=True),
+        ], [io.Model.Output("model")])
+
+    @classmethod
+    def execute(cls, model, depends=None):
+        comfy.model_management.unload_all_models()
+        comfy.model_management.soft_empty_cache()
+        return io.NodeOutput(model)
+
+
 # ------------------------------------------------------------------ isolated plate
 
 class Isolate(io.ComfyNode):
@@ -1000,6 +1028,6 @@ class PartReport(io.ComfyNode):
                                                           "mask": {"filename": name, "subfolder": sub, "type": "temp"}}]})
 
 
-NODES = [Plate, LoadVideo, Frame, PlateProxy, TrackMasks, MaskMax, EmptyPrompt, Refine, LtxSelection, Isolate, Depth, ChunkPad, AttnChunk,
+NODES = [Plate, LoadVideo, Frame, PlateProxy, TrackMasks, MaskMax, EmptyPrompt, Refine, LtxSelection, Isolate, Depth, FreeVram, ChunkPad, AttnChunk,
          DecodeAlpha, Stitch, Proxy, NativeIsolate, TileGuide, DecodeStitch, DecodeStitchRGB, TileMerge, NativeEdges, Final, EdgeColour,
          DetectReport, PartReport]

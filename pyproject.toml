@@ -1,7 +1,7 @@
 [project]
-name = "comfy-pro-alpha-generator"
-description = "One ComfyUI node: click a subject, get a generative-quality alpha with clean edges. SAM3 + LTX-2.5, native 4K, EXR out."
-version = "0.6.0"
+name = "comfyui-alphaprime"
+description = "One ComfyUI node: click a subject, get a generative-quality alpha with clean edges. SAM 3.1 + LTX-2.5, native 4K, EXR out."
+version = "0.1.0"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = ["opencv-python-headless", "transformers", "huggingface_hub", "av"]
@@ -12,12 +12,12 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator"
-Documentation = "https://github.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator#readme"
-"Bug Tracker" = "https://github.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator/issues"
+Repository = "https://github.com/ukyovfx/AlphaPrime"
+Documentation = "https://github.com/ukyovfx/AlphaPrime#readme"
+"Bug Tracker" = "https://github.com/ukyovfx/AlphaPrime/issues"
 
 [tool.comfy]
-PublisherId = "rikinpatel"
-DisplayName = "Comfy Pro Alpha Generator"
-Icon = "https://raw.githubusercontent.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator/main/docs/images/icon.png"
-Banner = "https://raw.githubusercontent.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator/main/docs/images/banner.png"
+PublisherId = "ukyovfx"
+DisplayName = "AlphaPrime"
+Icon = "https://raw.githubusercontent.com/ukyovfx/AlphaPrime/main/docs/images/icon.png"
+Banner = "https://raw.githubusercontent.com/ukyovfx/AlphaPrime/main/docs/images/banner.png"

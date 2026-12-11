@@ -15,6 +15,7 @@ from comfy_execution.graph_utils import GraphBuilder
 
 from . import _engine as E
 from .internal import plate_fingerprint
+from .preflight import run_preflight
 
 NONE = "(none found)"
 MISSING = "MISSING: "  # combo placeholder when the recommended file is not installed (never fall back to a random model)
@@ -43,8 +44,12 @@ ALSO_OK = {
 # Node packs the expansion needs: node type -> pack name (checked before running, so the error says what to install).
 OPTIONAL_MODELS = {"clean_plate_lora"}
 PACKS = {"LoadSAM3Model": "ComfyUI-SAM3", "LTXAddVideoICLoRAGuide": "ComfyUI-LTXVideo"}
-QUALITY = ["Best (v12, 2 LTX passes)", "Fast (v7, 1 LTX pass)"]
-V12, V7 = QUALITY
+# Draft appended last: saved workflows store combo widgets by index, so
+# existing entries must never move. Draft = Fast path + native edges off,
+# for look-dev/triage previews where edge detail does not matter.
+QUALITY = ["Best (v12, 2 LTX passes)", "Fast (v7, 1 LTX pass)",
+           "Draft (preview, 1 LTX pass, no native edges)"]
+V12, V7, DRAFT = QUALITY
 RENDER = ["full shot", "preview chunk"]
 EDGE_COLOUR = ["quick", "perfect", "off"]
 SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
@@ -366,8 +371,24 @@ class ComfyProAlphaGenerator(io.ComfyNode):
             raise ValueError(f"{count} frames needs {len(starts)} chunks (max 24): lower 'overlap frames' or split the shot")
         if everyone:  # nobody to isolate or order: plain LTX through the v7 path
             quality, overlap_mode = V7, False
+        if quality == DRAFT:  # preview tier: one LTX pass, no native tiles
+            quality, native_edges = V7, False
         best = quality == V12
         prefix = filename_prefix + ("_preview" if render == RENDER[1] else "")
+
+        # Preflight: kitchen attention detection (silent ~1.6x sampling
+        # slowdown when missing), VRAM estimate vs measured free, LTX time
+        # estimate. Model files are already validated in validate_inputs.
+        passes = len(starts) * (3 if overlap_mode else 2 if best else 1)
+        if native_edges and E.needs_proxy(W, H):
+            passes += len(starts) * 4  # tile passes, order-of-magnitude
+        pw, ph = E.proxy_size(W, H) if E.needs_proxy(W, H) else (W, H)
+        run_preflight(fast_attention=fast_attention,
+                      kitchen_available=_kitchen_attention(),
+                      width=pw, height=ph,
+                      chunk_frames=L, native_edges=native_edges,
+                      native_width=W, native_height=H,
+                      chunk_passes=passes)
 
         g = GraphBuilder()
         native_src = None
@@ -441,6 +462,12 @@ class ComfyProAlphaGenerator(io.ComfyNode):
             unet = g.node("UNETLoader", unet_name=ltx_model, weight_dtype="default")
         lora = g.node("LTXICLoRALoaderModelOnly", model=unet.out(0), lora_name=alpha_lora, strength_model=1.0)
         model = lora.out(0)
+        if not everyone:
+            # SAM3 + ViTMatte are done once Refine produced `sel`; evict
+            # resident models before the LTX sampler loads its weights.
+            # The passthrough depends on `sel` so graph order guarantees
+            # Refine finished; LTX/VAE patchers reload on demand.
+            model = g.node("ComfyProAlpha_FreeVram", model=model, depends=sel).out(0)
         if fast_attention:
             if _kitchen_attention():
                 model = g.node("ModelAttentionBackend", model=model, attention="comfy kitchen attention").out(0)
