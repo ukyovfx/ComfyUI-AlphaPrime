@@ -12,12 +12,12 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/ukyovfx/AlphaPrime"
-Documentation = "https://github.com/ukyovfx/AlphaPrime#readme"
-"Bug Tracker" = "https://github.com/ukyovfx/AlphaPrime/issues"
+Repository = "https://github.com/ukyovfx/ComfyUI-AlphaPrime"
+Documentation = "https://github.com/ukyovfx/ComfyUI-AlphaPrime#readme"
+"Bug Tracker" = "https://github.com/ukyovfx/ComfyUI-AlphaPrime/issues"
 
 [tool.comfy]
 PublisherId = "ukyovfx"
-DisplayName = "AlphaPrime"
-Icon = "https://raw.githubusercontent.com/ukyovfx/AlphaPrime/main/docs/images/icon.png"
-Banner = "https://raw.githubusercontent.com/ukyovfx/AlphaPrime/main/docs/images/banner.png"
+DisplayName = "ComfyUI Alpha Prime"
+Icon = "https://raw.githubusercontent.com/ukyovfx/ComfyUI-AlphaPrime/main/docs/images/icon.png"
+Banner = "https://raw.githubusercontent.com/ukyovfx/ComfyUI-AlphaPrime/main/docs/images/banner.png"
