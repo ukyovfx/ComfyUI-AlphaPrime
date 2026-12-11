@@ -63,7 +63,7 @@ SIGMAS_BY_STEPS = {
     6: SIGMAS_DRAFT,
     5: "1.0, 0.975, 0.909375, 0.725, 0.421875, 0.0",
 }
-LTX_STEPS = ["auto (Draft 6, else 8)", "8", "6", "5"]
+LTX_STEPS = ["6 (default)", "8"]
 
 
 def _names(widget):
@@ -267,10 +267,11 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "(7x smaller than changing the seed). Turn off to use standard PyTorch attention.")),
                 io.Combo.Input("ltx_steps", options=LTX_STEPS, default=LTX_STEPS[0], optional=True,
                                display_name="LTX steps",
-                               tooltip="LTX sampling steps. 8 = full quality. 6 measured 19% faster on a "
-                                       "49-frame Fast preview (RTX 5080) with unchanged coverage and "
-                                       "edge-band alpha difference 0.035. 5 measured no faster than 6. "
-                                       "auto = 6 on Draft, 8 otherwise."),
+                               tooltip="LTX sampling steps. 6 is the default: measured 19% faster than 8 "
+                                       "on a 49-frame preview (RTX 5080) with unchanged coverage and an "
+                                       "edge-band alpha difference of 0.035, the same order as changing "
+                                       "the seed -- redraw variation, not systematic quality loss. "
+                                       "Pick 8 only if you want the original schedule."),
                 io.Boolean.Input("overlap_mode", optional=True, default=False, display_name="handle overlapping people (v13)", tooltip=(
                     "For people crossing the subject (hands, arms, hair). LTX mattes the subject and everyone else on "
                     "the real plate (3 LTX passes instead of 2, plus a depth pass) and subtracts the others where SAM3 "
@@ -504,9 +505,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         alat = g.node("LTXVEmptyLatentAudio", frames_number=L, frame_rate=int(round(fps)), batch_size=1, audio_vae=avae.out(0))
         noise = g.node("RandomNoise", noise_seed=seed)
         sampler = g.node("KSamplerSelect", sampler_name="euler_ancestral")
-        steps = 6 if draft else 8
-        if ltx_steps and not str(ltx_steps).startswith("auto"):
-            steps = int(ltx_steps)
+        steps = 8 if str(ltx_steps).startswith("8") else 6
         sigmas = g.node("ManualSigmas", sigmas=SIGMAS_BY_STEPS[steps])
         plan = json.dumps({"n": count, "h": H, "w": W, "chunk": L, "starts": starts})
 

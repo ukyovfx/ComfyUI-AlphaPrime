@@ -66,8 +66,7 @@ full text in `LICENSE-LTX-2.x`).
 
 - **Best** — 2 LTX passes. Final quality.
 - **Fast** — 1 LTX pass, about half the time.
-- **Draft** — 1 pass, 6 LTX steps, no native-resolution tiles. For look-dev
-  and triage. Measured 19% faster than Fast on the same shot (see below).
+- **Draft** — 1 pass, no native-resolution tiles. For look-dev and triage.
 
 ## Requirements
 
@@ -103,8 +102,12 @@ therefore mostly about identity keeping and footprint (checkpoint
   RTX 5080). Tracking is a few percent of total time; LTX passes dominate.
 - LTX steps, 49-frame Fast preview, 4096x1536 plate, RTX 5080 (this fork):
   8 steps 142 s; **6 steps 115 s (-19%)**, coverage unchanged
-  (9.79% vs 9.78%), edge-band mean alpha difference 0.035. 5 steps measured
-  no faster than 6 (fixed overhead dominates). Draft tier uses 6 steps.
+  (9.79% vs 9.78%), edge-band mean alpha difference 0.035 — the same order
+  as changing the seed (~0.028 by upstream's measurement), i.e. redraw
+  variation within the margin of error, not systematic quality loss.
+  **6 steps is therefore the default for every tier**; switch to 8 in the
+  `LTX steps` widget only if you want the original schedule. 5 steps
+  measured no faster than 6 (fixed overhead dominates), so it is not offered.
 - 49-frame preview, Best, 1080p: 4.7 min (upstream, RTX 5090). Fast is about
   half. Native-resolution edges off is 2–3x faster above 1080p, at the cost
   of upscaled edges.
