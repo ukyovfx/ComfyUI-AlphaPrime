@@ -58,6 +58,12 @@ SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 # unchanged (9.79% vs 9.78%), edge-band mean |alpha diff| 0.035 vs 8 steps.
 # 5 steps measured no faster (fixed overhead bound) with larger diff.
 SIGMAS_DRAFT = "1.0, 0.9875, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+SIGMAS_BY_STEPS = {
+    8: SIGMAS,
+    6: SIGMAS_DRAFT,
+    5: "1.0, 0.975, 0.909375, 0.725, 0.421875, 0.0",
+}
+LTX_STEPS = ["auto (Draft 6, else 8)", "8", "6", "5"]
 
 
 def _names(widget):
@@ -259,6 +265,12 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 io.Boolean.Input("fast_attention", default=True, tooltip=(
                     "Comfy Kitchen int8 attention for LTX: about 36% faster sampling, matte difference ~0.004 "
                     "(7x smaller than changing the seed). Turn off to use standard PyTorch attention.")),
+                io.Combo.Input("ltx_steps", options=LTX_STEPS, default=LTX_STEPS[0], optional=True,
+                               display_name="LTX steps",
+                               tooltip="LTX sampling steps. 8 = full quality. 6 measured 19% faster on a "
+                                       "49-frame Fast preview (RTX 5080) with unchanged coverage and "
+                                       "edge-band alpha difference 0.035. 5 measured no faster than 6. "
+                                       "auto = 6 on Draft, 8 otherwise."),
                 io.Boolean.Input("overlap_mode", optional=True, default=False, display_name="handle overlapping people (v13)", tooltip=(
                     "For people crossing the subject (hands, arms, hair). LTX mattes the subject and everyone else on "
                     "the real plate (3 LTX passes instead of 2, plus a depth pass) and subtracts the others where SAM3 "
@@ -346,7 +358,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
     @classmethod
     def execute(cls, images, fps, first_frame, quality, render, picks, filename_prefix, format, ltx_model, alpha_lora, text_encoder,
                 video_vae, audio_vae, vitmatte, chunk, overlap, seed, erode, dilate, near_px, stabilize_radius,
-                sam3_threshold, fast_attention=True, overlap_mode=False, hair_guide=False,
+                sam3_threshold, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False):
@@ -492,7 +504,10 @@ class AlphaPrimeGenerator(io.ComfyNode):
         alat = g.node("LTXVEmptyLatentAudio", frames_number=L, frame_rate=int(round(fps)), batch_size=1, audio_vae=avae.out(0))
         noise = g.node("RandomNoise", noise_seed=seed)
         sampler = g.node("KSamplerSelect", sampler_name="euler_ancestral")
-        sigmas = g.node("ManualSigmas", sigmas=SIGMAS_DRAFT if draft else SIGMAS)
+        steps = 6 if draft else 8
+        if ltx_steps and not str(ltx_steps).startswith("auto"):
+            steps = int(ltx_steps)
+        sigmas = g.node("ManualSigmas", sigmas=SIGMAS_BY_STEPS[steps])
         plan = json.dumps({"n": count, "h": H, "w": W, "chunk": L, "starts": starts})
 
         stack = {"pos": cond.out(0), "neg": cond.out(1), "vae": vae.out(0), "latent": latent.out(0),
