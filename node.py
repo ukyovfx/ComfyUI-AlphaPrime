@@ -53,6 +53,11 @@ V12, V7, DRAFT = QUALITY
 RENDER = ["full shot", "preview chunk"]
 EDGE_COLOUR = ["quick", "perfect", "off"]
 SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+# Draft tier: 6 steps (two tiny early sigmas dropped). Measured 2026-12-11
+# on RTX 5080, cut006 49f Fast proxy: 142s -> 115s (-19%), coverage
+# unchanged (9.79% vs 9.78%), edge-band mean |alpha diff| 0.035 vs 8 steps.
+# 5 steps measured no faster (fixed overhead bound) with larger diff.
+SIGMAS_DRAFT = "1.0, 0.9875, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 
 
 def _names(widget):
@@ -371,7 +376,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
             raise ValueError(f"{count} frames needs {len(starts)} chunks (max 24): lower 'overlap frames' or split the shot")
         if everyone:  # nobody to isolate or order: plain LTX through the v7 path
             quality, overlap_mode = V7, False
-        if quality == DRAFT:  # preview tier: one LTX pass, no native tiles
+        draft = quality == DRAFT
+        if draft:  # preview tier: one LTX pass, no native tiles, 6 steps
             quality, native_edges = V7, False
         best = quality == V12
         prefix = filename_prefix + ("_preview" if render == RENDER[1] else "")
@@ -486,7 +492,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         alat = g.node("LTXVEmptyLatentAudio", frames_number=L, frame_rate=int(round(fps)), batch_size=1, audio_vae=avae.out(0))
         noise = g.node("RandomNoise", noise_seed=seed)
         sampler = g.node("KSamplerSelect", sampler_name="euler_ancestral")
-        sigmas = g.node("ManualSigmas", sigmas=SIGMAS)
+        sigmas = g.node("ManualSigmas", sigmas=SIGMAS_DRAFT if draft else SIGMAS)
         plan = json.dumps({"n": count, "h": H, "w": W, "chunk": L, "starts": starts})
 
         stack = {"pos": cond.out(0), "neg": cond.out(1), "vae": vae.out(0), "latent": latent.out(0),
