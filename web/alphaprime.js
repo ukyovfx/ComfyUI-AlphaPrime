@@ -1,5 +1,5 @@
 /**
- * Comfy Pro Alpha Generator: picker + result viewer + About panel.
+ * AlphaPrime: picker + result viewer + About panel.
  *
  * Picker: scrub the plate, type what to find ("person", "dog, bike"...), Find (SAM3 text detection on this
  * frame), click a subject = target (other detections near it are excluded automatically),
@@ -10,9 +10,9 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const NODE = "ComfyProAlphaGenerator";
+const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
-const TITLE = "Comfy Pro Alpha Generator";
+const TITLE = "AlphaPrime";
 const VERSION = "0.6.0";
 const ADVANCED = ["text_encoder", "chunk", "overlap", "fast_attention",
     "seed", "control_after_generate", "erode", "dilate", "near_px", "stabilize_radius", "sam3_threshold"];
@@ -533,8 +533,8 @@ class Picker {
         this.loadBtn.label.textContent = "Loading…";
         try {
             const info = await this.helper((images, firstFrame) => ({
-                pp: { class_type: "ComfyProAlpha_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
-            }), "pp", "comfy_pro_alpha_plate");
+                pp: { class_type: "AlphaPrime_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
+            }), "pp", "alphaprime_plate");
             const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
             this.info = info;
             this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
@@ -718,12 +718,12 @@ class Picker {
         for (const term of prompt.split(",").map((t) => t.trim()).filter(Boolean)) {
             const token = Math.random().toString(36).slice(2, 10);
             const out = await this.helper((images) => ({
-                f: { class_type: "ComfyProAlpha_Frame", inputs: { images, index: frame } },
+                f: { class_type: "AlphaPrime_Frame", inputs: { images, index: frame } },
                 m: { class_type: "LoadSAM3Model", inputs: { precision: "auto" } },
                 g: { class_type: "SAM3Grounding", inputs: { sam3_model_config: ["m", 0], image: ["f", 0], confidence_threshold: 0.3,
                                                            text_prompt: term, max_detections: -1 } },
-                r: { class_type: "ComfyProAlpha_DetectReport", inputs: { masks: ["g", 0], frame, token } },
-            }), "r", "comfy_pro_alpha_detect");
+                r: { class_type: "AlphaPrime_DetectReport", inputs: { masks: ["g", 0], frame, token } },
+            }), "r", "alphaprime_detect");
             found.push(...(out.subjects || out.people || []).map((p) => ({ ...p, label: term })));
         }
         const subjects = found.sort((a, b) => a.box[0] - b.box[0]).map((p, i) => ({ ...p, id: i }));
@@ -785,12 +785,12 @@ class Picker {
     segmentPoint(frame, x, y, neg, token) {
         if (noSam3()) return Promise.reject(new Error(SAM3_MISSING));
         const n = {
-            f: { class_type: "ComfyProAlpha_Frame", inputs: { images: null, index: frame } },
+            f: { class_type: "AlphaPrime_Frame", inputs: { images: null, index: frame } },
             m: { class_type: "LoadSAM3Model", inputs: { precision: "auto" } },
             p1: { class_type: "SAM3CreatePoint", inputs: { x, y, is_foreground: true } },
             c: { class_type: "SAM3CombinePoints", inputs: { point_1: ["p1", 0] } },
             s: { class_type: "SAM3Segmentation", inputs: { sam3_model_config: ["m", 0], image: ["f", 0], positive_points: ["c", 0] } },
-            r: { class_type: "ComfyProAlpha_PartReport", inputs: { mask: ["s", 0], token } },
+            r: { class_type: "AlphaPrime_PartReport", inputs: { mask: ["s", 0], token } },
         };
         if (neg.length) {
             const negInputs = {};
@@ -804,7 +804,7 @@ class Picker {
         return this.helper((images) => {
             n.f.inputs.images = images;
             return n;
-        }, "r", "comfy_pro_alpha_part");
+        }, "r", "alphaprime_part");
     }
 
     async addPart(kind, x, y) {
@@ -838,7 +838,7 @@ class Picker {
             this.writePicks();
             this.render();
         } catch (e) {
-            console.warn("[ComfyProAlpha] part preview failed", e);
+            console.warn("[AlphaPrime] part preview failed", e);
             part.warning = `Part preview failed: ${e.message}`;
             this.render();
         }
@@ -951,7 +951,7 @@ class Picker {
             const inside = new Set(this.subjects.filter((p) => coverage(ov, p.overlay) > 0.6).map((p) => p.id));
             this.picks.others = this.picks.others.filter((o) => !inside.has(o.id));
         } catch (e) {
-            console.warn("[ComfyProAlpha] target preview failed", e);
+            console.warn("[AlphaPrime] target preview failed", e);
             if (noSam3()) alert(`${TITLE}: ${SAM3_MISSING}`);
         }
         this.writePicks();
@@ -1172,11 +1172,11 @@ function tintCache(p, color) {
 }
 
 app.registerExtension({
-    name: "ComfyProAlpha.Picker",
+    name: "AlphaPrime.Picker",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         // Brand colours for every node of the pack (title bar navy, body a step lighter). A colour the user picks
         // from the node's right-click menu is saved in the workflow and wins on load.
-        const BRANDED = [NODE, LEGACY, "ComfyProAlpha_LoadPlateSequence", "SelectiveMatte_LoadPlateSequence"];
+        const BRANDED = [NODE, LEGACY, "AlphaPrime_LoadPlateSequence", "SelectiveMatte_LoadPlateSequence"];
         if (BRANDED.includes(nodeData.name)) {
             const made = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function () {

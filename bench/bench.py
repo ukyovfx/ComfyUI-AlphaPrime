@@ -19,7 +19,7 @@ erode between compared runs: overlap moves every chunk boundary.
 Stage timing: ComfyUI /history gives per-node execution timestamps when
 the server was started with --verbose; otherwise only total wall-clock is
 recorded and stage fields are null. Log parsing (--log server.log) fills
-stage times from "[ComfyProAlpha]" / sampler progress lines when present.
+stage times from "[AlphaPrime]" / sampler progress lines when present.
 """
 import argparse
 import glob

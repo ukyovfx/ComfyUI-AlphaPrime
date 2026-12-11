@@ -1,4 +1,4 @@
-"""Internal stage nodes. The Comfy Pro Alpha Generator node expands into these (plus SAM3 / LTX nodes) at run time.
+"""Internal stage nodes. The AlphaPrime node expands into these (plus SAM3 / LTX nodes) at run time.
 
 They are registered so ComfyUI can execute them, but flagged deprecated so they stay out of node search.
 Every stage is its own cached node: switching Fast/Best or re-running a preview reuses finished stages.
@@ -22,7 +22,7 @@ CAT = "Comfy Compositing/internal"
 
 
 def _schema(node_id, inputs, outputs, output_node=False, **kw):
-    return io.Schema(node_id=node_id, display_name=node_id.replace("ComfyProAlpha_", "CPA "), category=CAT,
+    return io.Schema(node_id=node_id, display_name=node_id.replace("AlphaPrime_", "CPA "), category=CAT,
                      inputs=inputs, outputs=outputs, is_deprecated=True, is_output_node=output_node, **kw)
 
 
@@ -65,7 +65,7 @@ class Plate(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Plate",
+        return _schema("AlphaPrime_Plate",
                        [io.Image.Input("images"), io.Int.Input("start", default=0), io.Int.Input("count", default=0)],
                        [io.Image.Output("plate")])
 
@@ -83,7 +83,7 @@ class LoadVideo(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_LoadVideo", [io.Image.Input("images"), io.Float.Input("fps", default=24.0)],
+        return _schema("AlphaPrime_LoadVideo", [io.Image.Input("images"), io.Float.Input("fps", default=24.0)],
                        [io.Video.Output("video")])
 
     @classmethod
@@ -97,7 +97,7 @@ class Frame(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Frame", [io.Image.Input("images"), io.Int.Input("index", default=0)],
+        return _schema("AlphaPrime_Frame", [io.Image.Input("images"), io.Int.Input("index", default=0)],
                        [io.Image.Output("image")])
 
     @classmethod
@@ -111,7 +111,7 @@ class PlateProxy(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_PlateProxy", [io.Image.Input("images"), io.Int.Input("width", default=960),
+        return _schema("AlphaPrime_PlateProxy", [io.Image.Input("images"), io.Int.Input("width", default=960),
                                                      io.Int.Input("first_frame", default=1)],
                        [], output_node=True)
 
@@ -146,7 +146,7 @@ class TrackMasks(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_TrackMasks", [
+        return _schema("AlphaPrime_TrackMasks", [
             io.Custom("SAM3_VIDEO_MASKS").Input("masks"), io.Int.Input("start", default=0),
             io.Int.Input("count", default=1), io.Int.Input("width", default=1920), io.Int.Input("height", default=1080),
             io.Custom("SAM3_VIDEO_MASKS").Input("masks_back", optional=True),
@@ -181,7 +181,7 @@ class TrackMasks(io.ComfyNode):
 class MaskMax(io.ComfyNode):
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_MaskMax", [io.Mask.Input("a"), io.Mask.Input("b")], [io.Mask.Output("mask")])
+        return _schema("AlphaPrime_MaskMax", [io.Mask.Input("a"), io.Mask.Input("b")], [io.Mask.Output("mask")])
 
     @classmethod
     def execute(cls, a, b):
@@ -199,7 +199,7 @@ class EmptyPrompt(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_EmptyPrompt", [], [io.Conditioning.Output("conditioning")])
+        return _schema("AlphaPrime_EmptyPrompt", [], [io.Conditioning.Output("conditioning")])
 
     @classmethod
     def execute(cls):
@@ -241,7 +241,7 @@ class Refine(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Refine", [
+        return _schema("AlphaPrime_Refine", [
             io.Image.Input("plate"), io.Mask.Input("target"),
             io.Mask.Input("adds", optional=True), io.Mask.Input("cuts", optional=True),
             io.Mask.Input("others", optional=True),
@@ -279,7 +279,7 @@ class LtxSelection(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_LtxSelection", [io.Mask.Input("ltx")],
+        return _schema("AlphaPrime_LtxSelection", [io.Mask.Input("ltx")],
                        [io.Mask.Output("selection"), io.Mask.Output("refined"), io.Mask.Output("others")])
 
     @classmethod
@@ -298,7 +298,7 @@ class Depth(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Depth", [io.Image.Input("plate")], [io.Mask.Output("depth")])
+        return _schema("AlphaPrime_Depth", [io.Image.Input("plate")], [io.Mask.Output("depth")])
 
     @classmethod
     def execute(cls, plate):
@@ -345,7 +345,7 @@ class FreeVram(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_FreeVram", [
+        return _schema("AlphaPrime_FreeVram", [
             io.Model.Input("model"),
             io.Mask.Input("depends", optional=True),
         ], [io.Model.Output("model")])
@@ -362,7 +362,7 @@ class FreeVram(io.ComfyNode):
 class Isolate(io.ComfyNode):
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Isolate", [
+        return _schema("AlphaPrime_Isolate", [
             io.Image.Input("plate"), io.Mask.Input("selection"), io.Mask.Input("others"),
             io.Int.Input("grow", default=6), io.Float.Input("blur", default=6.0),
             io.Int.Input("start", default=0, optional=True),
@@ -392,7 +392,7 @@ class ChunkPad(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_ChunkPad", [
+        return _schema("AlphaPrime_ChunkPad", [
             io.Image.Input("images"), io.Int.Input("start", default=0), io.Int.Input("length", default=49),
             io.Int.Input("end", default=-1),
         ], [io.Image.Output("chunk")])
@@ -421,7 +421,7 @@ class AttnChunk(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_AttnChunk", [
+        return _schema("AlphaPrime_AttnChunk", [
             io.Mask.Input("mask"), io.Int.Input("start", default=0), io.Int.Input("length", default=49),
             io.Int.Input("end", default=-1), io.Int.Input("grow", default=20), io.Float.Input("blur", default=10.0),
         ], [io.Mask.Output("attention_mask")])
@@ -444,7 +444,7 @@ class DecodeAlpha(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_DecodeAlpha", [io.Latent.Input("samples"), io.Vae.Input("vae")],
+        return _schema("AlphaPrime_DecodeAlpha", [io.Latent.Input("samples"), io.Vae.Input("vae")],
                        [io.Mask.Output("alpha")])
 
     @classmethod
@@ -461,7 +461,7 @@ class Stitch(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Stitch",
+        return _schema("AlphaPrime_Stitch",
                        [io.String.Input("plan")] + [io.Mask.Input(f"chunk_{i}", optional=True) for i in range(cls.MAX)],
                        [io.Mask.Output("alpha")])
 
@@ -490,7 +490,7 @@ class Proxy(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Proxy", [io.Image.Input("images")], [io.Image.Output("proxy")])
+        return _schema("AlphaPrime_Proxy", [io.Image.Input("images")], [io.Image.Output("proxy")])
 
     @classmethod
     def execute(cls, images):
@@ -511,7 +511,7 @@ class NativeIsolate(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_NativeIsolate", [
+        return _schema("AlphaPrime_NativeIsolate", [
             io.Image.Input("plate"), io.Mask.Input("selection"), io.Mask.Input("others"),
             io.Int.Input("grow", default=12), io.Float.Input("blur", default=12.0), io.Int.Input("start", default=0),
         ], [io.Image.Output("isolated")])
@@ -540,7 +540,7 @@ class TileGuide(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_TileGuide", [
+        return _schema("AlphaPrime_TileGuide", [
             io.Image.Input("images"), io.Int.Input("x", default=0), io.Int.Input("y", default=0),
             io.Int.Input("width", default=1920), io.Int.Input("height", default=1088),
             io.Int.Input("start", default=0), io.Int.Input("length", default=49), io.Int.Input("end", default=-1),
@@ -577,7 +577,7 @@ class DecodeStitch(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_DecodeStitch",
+        return _schema("AlphaPrime_DecodeStitch",
                        [io.String.Input("plan"), io.Vae.Input("vae")]
                        + [io.Latent.Input(f"chunk_{i}", optional=True) for i in range(cls.MAX)],
                        [io.Mask.Output("alpha")])
@@ -609,7 +609,7 @@ class DecodeStitchRGB(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_DecodeStitchRGB",
+        return _schema("AlphaPrime_DecodeStitchRGB",
                        [io.String.Input("plan"), io.Vae.Input("vae")]
                        + [io.Latent.Input(f"chunk_{i}", optional=True) for i in range(cls.MAX)],
                        [io.Image.Output("clean")])
@@ -643,7 +643,7 @@ class TileMerge(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_TileMerge",
+        return _schema("AlphaPrime_TileMerge",
                        [io.String.Input("plan")] + [io.Mask.Input(f"tile_{i}", optional=True) for i in range(cls.MAX)],
                        [io.Mask.Output("tiles"), io.Mask.Output("coverage")])
 
@@ -677,7 +677,7 @@ class NativeEdges(io.ComfyNode):
                 io.Latent.Input("audio_latent", optional=True), io.Float.Input("lora_scale", optional=True),
                 io.Noise.Input("noise", optional=True), io.Sampler.Input("sampler", optional=True),
                 io.Sigmas.Input("sigmas", optional=True)]
-        return _schema("ComfyProAlpha_NativeEdges", [io.Mask.Input("selection"), io.String.Input("config")] + deps,
+        return _schema("AlphaPrime_NativeEdges", [io.Mask.Input("selection"), io.String.Input("config")] + deps,
                        [io.Mask.Output("tiles"), io.Mask.Output("coverage"), io.Int.Output("count")],
                        enable_expand=True)
 
@@ -692,7 +692,7 @@ class NativeEdges(io.ComfyNode):
         sel = _h(selection)
         grid = E.tile_grid(W, H)
         used = E.select_tiles(sel, grid, (W, H))
-        print(f"[ComfyProAlpha] native edges: {len(used)} of {len(grid)} tiles at {W}x{H}")
+        print(f"[AlphaPrime] native edges: {len(used)} of {len(grid)} tiles at {W}x{H}")
         if not used:  # SAM3 lost the subject in the whole range: Final keeps the scaled-up proxy alpha
             z = torch.zeros((0, 1, 1), dtype=torch.float16)
             return io.NodeOutput(z, z, 0)
@@ -702,7 +702,7 @@ class NativeEdges(io.ComfyNode):
                              "crop the plate.")
         s = W / sel.shape[2]
         g = GraphBuilder()
-        iso = g.node("ComfyProAlpha_NativeIsolate", plate=lk["plate"], start=start, selection=lk["selection"],
+        iso = g.node("AlphaPrime_NativeIsolate", plate=lk["plate"], start=start, selection=lk["selection"],
                      others=lk["others"], grow=round(6 * s), blur=6.0 * s)
         tiles = {}
         for k, i in enumerate(used):
@@ -711,7 +711,7 @@ class NativeEdges(io.ComfyNode):
             plan = json.dumps({"n": count, "h": th, "w": tw, "chunk": L, "starts": starts})
             tiles[f"tile_{k}"] = _ltx_chunks(g, {**lk["stack"], "latent": lat.out(0)}, iso.out(0), 0, count, starts, L,
                                              plan, tile=(x, y, tw, th))
-        merge = g.node("ComfyProAlpha_TileMerge", plan=json.dumps({"n": count, "W": W, "H": H, "grid": grid,
+        merge = g.node("AlphaPrime_TileMerge", plan=json.dumps({"n": count, "W": W, "H": H, "grid": grid,
                                                                    "used": used}), **tiles)
         return io.NodeOutput(merge.out(0), merge.out(1), len(used), expand=g.finalize())
 
@@ -820,14 +820,14 @@ def _previews(plate, alpha, every, clean=None):
 class Final(io.ComfyNode):
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_Final", [
+        return _schema("AlphaPrime_Final", [
             io.Image.Input("plate"), io.Mask.Input("ltx"), io.Mask.Input("ltx_isolated", optional=True),
             io.Mask.Input("attn_target", optional=True), io.Mask.Input("attn_others", optional=True),
             io.Mask.Input("depth", optional=True), io.Boolean.Input("hair_guide", default=False, optional=True),
             io.Int.Input("hair_radius", default=4, optional=True), io.Int.Input("occluder_reach", default=20, optional=True),
             io.Int.Input("limb_cap", default=90, optional=True), io.Int.Input("front_smoothing", default=3, optional=True),
             io.Mask.Input("selection"), io.Mask.Input("refined"), io.Mask.Input("others"),
-            io.Int.Input("near_px", default=15), io.String.Input("filename_prefix", default="comfy_pro_alpha/shot"),
+            io.Int.Input("near_px", default=15), io.String.Input("filename_prefix", default="alphaprime/shot"),
             io.Combo.Input("format", options=["png16", "exr"]), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("save", default=True), io.Boolean.Input("qc", default=True),
             io.Boolean.Input("comp", default=True),
@@ -902,10 +902,10 @@ class EdgeColour(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_EdgeColour", [
+        return _schema("AlphaPrime_EdgeColour", [
             io.Image.Input("images"), io.Int.Input("start", default=0), io.Mask.Input("alpha"),
             io.String.Input("info", default="{}"), io.Combo.Input("mode", options=["quick", "perfect"]),
-            io.String.Input("filename_prefix", default="comfy_pro_alpha/shot"),
+            io.String.Input("filename_prefix", default="alphaprime/shot"),
             io.Combo.Input("format", options=["png16", "exr"]), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("comp", default=True),
             io.Image.Input("clean_plate", optional=True), io.Mask.Input("others", optional=True),
@@ -976,7 +976,7 @@ class DetectReport(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_DetectReport",
+        return _schema("AlphaPrime_DetectReport",
                        [io.Mask.Input("masks"), io.Int.Input("frame", default=0), io.String.Input("token", default="")],
                        [], output_node=True)
 
@@ -1010,7 +1010,7 @@ class PartReport(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("ComfyProAlpha_PartReport",
+        return _schema("AlphaPrime_PartReport",
                        [io.Mask.Input("mask"), io.String.Input("token", default="")], [], output_node=True)
 
     @classmethod

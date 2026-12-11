@@ -15,9 +15,9 @@ class LoadPlateSequence(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="ComfyProAlpha_LoadPlateSequence",
+            node_id="AlphaPrime_LoadPlateSequence",
             display_name="Load Plate Sequence",
-            category="Comfy Compositing",
+            category="AlphaPrime",
             description="Image sequence -> IMAGE. Keeps the plate's frame numbers (first_frame) so the matte comes "
                         "out as alpha_01001... EXR is treated as scene-linear and converted to sRGB.",
             inputs=[

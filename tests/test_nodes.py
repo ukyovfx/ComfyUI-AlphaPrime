@@ -102,10 +102,10 @@ def test_native_edges_expands_one_pass_per_tile_and_chunk(pack):
     graph = res.expand
     kinds = [n["class_type"] for n in graph.values()]
     assert n_tiles > 0
-    assert kinds.count("ComfyProAlpha_NativeIsolate") == 1
-    assert kinds.count("ComfyProAlpha_TileGuide") == 2 * n_tiles  # one per tile per LTX chunk
-    assert kinds.count("ComfyProAlpha_DecodeStitch") == n_tiles
-    assert kinds.count("ComfyProAlpha_TileMerge") == 1
+    assert kinds.count("AlphaPrime_NativeIsolate") == 1
+    assert kinds.count("AlphaPrime_TileGuide") == 2 * n_tiles  # one per tile per LTX chunk
+    assert kinds.count("AlphaPrime_DecodeStitch") == n_tiles
+    assert kinds.count("AlphaPrime_TileMerge") == 1
     guiders = [n for n in graph.values() if n["class_type"] == "CFGGuider"]
     assert all(g["inputs"]["model"] == STACK["model"] for g in guiders)
 
@@ -241,7 +241,7 @@ class _Prompt:
 
 def _gen_graph(monkeypatch, edge_colour=None, comp_wired=False, size=(1920, 1080), frame=0, render="full shot",
                picks=None, **kw):
-    gen = sys.modules["cpa_pack.node"].ComfyProAlphaGenerator
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
     monkeypatch.setattr(gen, "hidden", types.SimpleNamespace(dynprompt=_Prompt(comp_wired), unique_id="5"),
                         raising=False)
     W, H = size
@@ -265,16 +265,16 @@ def _of(graph, kind):
 
 def test_graph_off_is_v041(pack, monkeypatch):
     res, graph = _gen_graph(monkeypatch, "off", comp_wired=True)
-    assert not _of(graph, "ComfyProAlpha_EdgeColour")
-    (fid, final), = _of(graph, "ComfyProAlpha_Final")
+    assert not _of(graph, "AlphaPrime_EdgeColour")
+    (fid, final), = _of(graph, "AlphaPrime_Final")
     assert final["inputs"]["comp"] is True
     assert res.result[1] == [fid, 1]
 
 
 def test_graph_quick_adds_edge_colour(pack, monkeypatch):
     res, graph = _gen_graph(monkeypatch, "quick", comp_wired=True, frame=4, track_backward=False)
-    (eid, ec), = _of(graph, "ComfyProAlpha_EdgeColour")
-    (fid, final), = _of(graph, "ComfyProAlpha_Final")
+    (eid, ec), = _of(graph, "AlphaPrime_EdgeColour")
+    (fid, final), = _of(graph, "AlphaPrime_Final")
     assert ec["inputs"]["images"] == ["1", 0] and ec["inputs"]["start"] == 4
     assert ec["inputs"]["alpha"] == [fid, 0] and ec["inputs"]["info"] == [fid, 2]
     assert ec["inputs"]["mode"] == "quick" and ec["inputs"]["comp"] is True
@@ -284,7 +284,7 @@ def test_graph_quick_adds_edge_colour(pack, monkeypatch):
 
 def test_graph_default_is_quick(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch)  # an old workflow without the widget
-    assert len(_of(graph, "ComfyProAlpha_EdgeColour")) == 1
+    assert len(_of(graph, "AlphaPrime_EdgeColour")) == 1
 
 
 # ------------------------------------------------------------------ v0.6 backward tracking
@@ -307,24 +307,24 @@ def test_track_masks_merges_backward_pass(pack):
 def test_graph_backward_full_shot_mattes_whole_plate(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch, "quick", frame=8)  # default: track_backward on
     assert _props(graph) == [("backward", 8, 16), ("forward", 8, 19)]  # back 8 - 0 + 1 frames, forward to the end
-    (_, tm), = _of(graph, "ComfyProAlpha_TrackMasks")
+    (_, tm), = _of(graph, "AlphaPrime_TrackMasks")
     assert tm["inputs"]["start"] == 0 and tm["inputs"]["count"] == 20 and "masks_back" in tm["inputs"]
-    (_, final), = _of(graph, "ComfyProAlpha_Final")
-    (_, ec), = _of(graph, "ComfyProAlpha_EdgeColour")
+    (_, final), = _of(graph, "AlphaPrime_Final")
+    (_, ec), = _of(graph, "AlphaPrime_EdgeColour")
     assert final["inputs"]["first_frame"] == 1001 and ec["inputs"]["start"] == 0  # plate frame numbers kept
 
 
 def test_graph_backward_off_starts_at_pick_frame(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch, "quick", frame=8, track_backward=False)
     assert _props(graph) == [("forward", 8, 19)]
-    (_, tm), = _of(graph, "ComfyProAlpha_TrackMasks")
+    (_, tm), = _of(graph, "AlphaPrime_TrackMasks")
     assert tm["inputs"]["start"] == 8 and tm["inputs"]["count"] == 12 and "masks_back" not in tm["inputs"]
 
 
 def test_graph_backward_preview_starts_at_pick_frame(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch, "quick", frame=8, render="preview chunk")
     assert [d for d, _, _ in _props(graph)] == ["forward"]
-    (_, tm), = _of(graph, "ComfyProAlpha_TrackMasks")
+    (_, tm), = _of(graph, "AlphaPrime_TrackMasks")
     assert tm["inputs"]["start"] == 8
 
 
@@ -340,7 +340,7 @@ def test_graph_backward_tracks_every_pick_both_ways(pack, monkeypatch):
     # target and the excluded person picked on frame 8, the added part on frame 12: each goes back to frame 0
     assert _props(graph) == [("backward", 8, 16), ("backward", 8, 16), ("backward", 12, 24),
                              ("forward", 8, 19), ("forward", 8, 19), ("forward", 12, 19)]
-    assert all("masks_back" in n["inputs"] for _, n in _of(graph, "ComfyProAlpha_TrackMasks"))
+    assert all("masks_back" in n["inputs"] for _, n in _of(graph, "AlphaPrime_TrackMasks"))
 
 
 # ------------------------------------------------------------------ v0.6 matte everyone (skip SAM3)
@@ -348,19 +348,19 @@ def test_graph_backward_tracks_every_pick_both_ways(pack, monkeypatch):
 def test_graph_everyone_has_no_sam3_and_mattes_whole_plate(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch, "quick", picks={}, skip_sam3=True, overlap_mode=True)
     kinds = {n["class_type"] for n in graph.values()}
-    assert not {k for k in kinds if "SAM3" in k} and "ComfyProAlpha_Refine" not in kinds
-    assert "ComfyProAlpha_Isolate" not in kinds and "ComfyProAlpha_AttnChunk" not in kinds  # 1 LTX pass, no v12/v13
-    (sid, _), = _of(graph, "ComfyProAlpha_LtxSelection")
-    (_, final), = _of(graph, "ComfyProAlpha_Final")
+    assert not {k for k in kinds if "SAM3" in k} and "AlphaPrime_Refine" not in kinds
+    assert "AlphaPrime_Isolate" not in kinds and "AlphaPrime_AttnChunk" not in kinds  # 1 LTX pass, no v12/v13
+    (sid, _), = _of(graph, "AlphaPrime_LtxSelection")
+    (_, final), = _of(graph, "AlphaPrime_Final")
     assert final["inputs"]["everyone"] is True and final["inputs"]["selection"] == [sid, 0]
     assert final["inputs"]["others"] == [sid, 2] and final["inputs"]["first_frame"] == 1001
-    (_, plate), = _of(graph, "ComfyProAlpha_Plate")
+    (_, plate), = _of(graph, "AlphaPrime_Plate")
     assert plate["inputs"]["start"] == 0 and plate["inputs"]["count"] == 20
 
 
 def test_graph_everyone_preview_starts_at_scrubber_frame(pack, monkeypatch):
     _, graph = _gen_graph(monkeypatch, "quick", picks={"frame": 6}, skip_sam3=True, render="preview chunk")
-    (_, plate), = _of(graph, "ComfyProAlpha_Plate")
+    (_, plate), = _of(graph, "AlphaPrime_Plate")
     assert plate["inputs"]["start"] == 6 and plate["inputs"]["count"] == 9  # one chunk
 
 
@@ -380,7 +380,7 @@ def test_everyone_v7_path_returns_ltx_edges(pack):
 
 
 def test_track_backward_input_schema(pack):
-    gen = sys.modules["cpa_pack.node"].ComfyProAlphaGenerator
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
     inputs = gen.define_schema().inputs
     ids = [i.id for i in inputs]
     inp = {i.id: i for i in inputs}["track_backward"]
@@ -390,13 +390,13 @@ def test_track_backward_input_schema(pack):
 
 
 def test_edge_colour_input_schema(pack):
-    gen = sys.modules["cpa_pack.node"].ComfyProAlphaGenerator
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
     inp = {i.id: i for i in gen.define_schema().inputs}["edge_colour"]
     assert inp.options == ["quick", "perfect", "off"] and inp.default == "quick" and inp.optional
 
 
 def test_edge_colour_tooltip_states_proxy_and_cost(pack):
-    gen = sys.modules["cpa_pack.node"].ComfyProAlphaGenerator
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
     tip = {i.id: i for i in gen.define_schema().inputs}["edge_colour"].tooltip
     assert "tiles" not in tip and "proxy" in tip
     assert "a frame at 4K" in tip
@@ -411,8 +411,8 @@ def test_ltx_chunks_default_decode_unchanged(pack):
     stack = {**STACK, "latent": _link(20)}
     node._ltx_chunks(g, stack, _link(1), 0, 60, [0, 40], 49, "{}")
     kinds = [n["class_type"] for n in g.finalize().values()]
-    assert kinds.count("ComfyProAlpha_DecodeAlpha") == 2 and kinds.count("ComfyProAlpha_Stitch") == 1
-    assert "ComfyProAlpha_DecodeStitchRGB" not in kinds
+    assert kinds.count("AlphaPrime_DecodeAlpha") == 2 and kinds.count("AlphaPrime_Stitch") == 1
+    assert "AlphaPrime_DecodeStitchRGB" not in kinds
 
 
 def test_ltx_chunks_rgb_decodes_colour(pack):
@@ -421,8 +421,8 @@ def test_ltx_chunks_rgb_decodes_colour(pack):
     g = GraphBuilder()
     node._ltx_chunks(g, {**STACK, "latent": _link(20)}, _link(1), 0, 60, [0, 40], 49, "{}", decode="rgb")
     kinds = [n["class_type"] for n in g.finalize().values()]
-    assert kinds.count("ComfyProAlpha_DecodeStitchRGB") == 1
-    assert "ComfyProAlpha_DecodeAlpha" not in kinds and "ComfyProAlpha_Stitch" not in kinds
+    assert kinds.count("AlphaPrime_DecodeStitchRGB") == 1
+    assert "AlphaPrime_DecodeAlpha" not in kinds and "AlphaPrime_Stitch" not in kinds
 
 
 def test_decode_stitch_rgb_crossfades_to_uint8(pack, monkeypatch):
@@ -488,11 +488,11 @@ def _with_clean_lora(monkeypatch, present=True):
 
 def test_perfect_without_lora_runs_quick(pack, monkeypatch):
     _with_clean_lora(monkeypatch, present=False)
-    gen = sys.modules["cpa_pack.node"].ComfyProAlphaGenerator
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
     _, graph = _gen_graph(monkeypatch, "perfect", clean_plate_lora="MISSING: ltx-2.5-22b-ic-lora-clean-plate-1.0.safetensors")
-    (eid, ec), = _of(graph, "ComfyProAlpha_EdgeColour")
+    (eid, ec), = _of(graph, "AlphaPrime_EdgeColour")
     assert ec["inputs"]["mode"] == "perfect" and "clean_plate" not in ec["inputs"]
-    assert not _of(graph, "ComfyProAlpha_DecodeStitchRGB")
+    assert not _of(graph, "AlphaPrime_DecodeStitchRGB")
     problems = gen.validate_inputs(picks=json.dumps({"target": {"frame": 0}}), ltx_model="x", alpha_lora="x",
                                    clean_plate_lora="MISSING: x")
     assert "clean" not in str(problems).lower()
@@ -501,8 +501,8 @@ def test_perfect_without_lora_runs_quick(pack, monkeypatch):
 def test_perfect_with_lora_wires_clean_plate(pack, monkeypatch):
     name = _with_clean_lora(monkeypatch)
     _, graph = _gen_graph(monkeypatch, "perfect", clean_plate_lora=name)
-    (eid, ec), = _of(graph, "ComfyProAlpha_EdgeColour")
-    (did, _), = _of(graph, "ComfyProAlpha_DecodeStitchRGB")
+    (eid, ec), = _of(graph, "AlphaPrime_EdgeColour")
+    (did, _), = _of(graph, "AlphaPrime_DecodeStitchRGB")
     assert ec["inputs"]["clean_plate"] == [did, 0]
     loras = [n["inputs"]["lora_name"] for _, n in _of(graph, "LTXICLoRALoaderModelOnly")]
     assert name in loras and len(loras) == 2
@@ -511,7 +511,7 @@ def test_perfect_with_lora_wires_clean_plate(pack, monkeypatch):
 def test_quick_ignores_clean_lora(pack, monkeypatch):
     name = _with_clean_lora(monkeypatch)
     _, graph = _gen_graph(monkeypatch, "quick", clean_plate_lora=name)
-    assert not _of(graph, "ComfyProAlpha_DecodeStitchRGB")
+    assert not _of(graph, "AlphaPrime_DecodeStitchRGB")
     assert len(_of(graph, "LTXICLoRALoaderModelOnly")) == 1
 
 

@@ -1,4 +1,4 @@
-"""Comfy Pro Alpha Generator by Rikin Patel (Comfy Compositing): SAM3 picks the subject, LTX-2.5 alpha-gen draws the edges (V3 API)."""
+"""AlphaPrime (fork of Comfy Pro Alpha Generator by Rikin Patel): SAM 3.1 picks the subject, LTX-2.5 alpha-gen draws the edges (V3 API)."""
 import os
 
 try:
@@ -18,13 +18,13 @@ if folder_paths is not None:
     folder_paths.add_model_folder_path("vitmatte", os.path.join(folder_paths.models_dir, "vitmatte"))
 
     from .internal import NODES as INTERNAL  # noqa: E402
-    from .node import ComfyProAlphaGenerator, LegacySelectiveMatte  # noqa: E402
+    from .node import AlphaPrimeGenerator, LegacySelectiveMatte  # noqa: E402
     from .sequence import LegacyLoadPlateSequence, LoadPlateSequence  # noqa: E402
 
-    class ComfyProAlphaExtension(ComfyExtension):
+    class AlphaPrimeExtension(ComfyExtension):
         @override
         async def get_node_list(self) -> list[type[io.ComfyNode]]:
-            return [ComfyProAlphaGenerator, LoadPlateSequence, LegacySelectiveMatte, LegacyLoadPlateSequence, *INTERNAL]
+            return [AlphaPrimeGenerator, LoadPlateSequence, LegacySelectiveMatte, LegacyLoadPlateSequence, *INTERNAL]
 
-    async def comfy_entrypoint() -> ComfyProAlphaExtension:
-        return ComfyProAlphaExtension()
+    async def comfy_entrypoint() -> AlphaPrimeExtension:
+        return AlphaPrimeExtension()

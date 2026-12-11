@@ -1,4 +1,4 @@
-"""Comfy Pro Alpha Generator: one node, ONYX-style. Pick a subject (person, animal, vehicle, prop) in the plate, get an
+"""AlphaPrime: one node, ONYX-style. Pick a subject (person, animal, vehicle, prop) in the plate, get an
 LTX-quality alpha for only that subject.
 
 At run time the node expands into SAM3 tracks -> selection / ViTMatte / stabilize -> LTX alpha-gen (chunked)
@@ -158,7 +158,7 @@ def _ltx_chunks(g, stack, images, offset, count, starts, L, plan, attn=None, til
     for i, s in enumerate(starts):
         if tile is not None:  # v14: crop + guide fused, decode + stitch fused (no 1.2 GB chunk images cached)
             x, y, tw, th = tile
-            guide = g.node("ComfyProAlpha_TileGuide", images=images, x=x, y=y, width=tw, height=th, start=offset + s,
+            guide = g.node("AlphaPrime_TileGuide", images=images, x=x, y=y, width=tw, height=th, start=offset + s,
                            length=L, end=offset + count, positive=stack["pos"], negative=stack["neg"],
                            vae=stack["vae"], latent=stack["latent"], latent_downscale_factor=stack["lora_scale"])
             av = g.node("LTXVConcatAVLatent", video_latent=guide.out(2), audio_latent=stack["alat"])
@@ -169,10 +169,10 @@ def _ltx_chunks(g, stack, images, offset, count, starts, L, plan, attn=None, til
             crop = g.node("LTXVCropGuides", positive=guide.out(0), negative=guide.out(1), latent=sep.out(0))
             chunks[f"chunk_{i}"] = crop.out(2)
             continue
-        img = g.node("ComfyProAlpha_ChunkPad", images=images, start=offset + s, length=L, end=offset + count)
+        img = g.node("AlphaPrime_ChunkPad", images=images, start=offset + s, length=L, end=offset + count)
         kw = {}
         if attn is not None:
-            am = g.node("ComfyProAlpha_AttnChunk", mask=attn, start=s, length=L, end=count, grow=stack["attn_grow"],
+            am = g.node("AlphaPrime_AttnChunk", mask=attn, start=s, length=L, end=count, grow=stack["attn_grow"],
                         blur=stack["attn_blur"])
             kw = {"attention_strength": stack["attn_strength"], "attention_mask": am.out(0)}
         guide = g.node("LTXAddVideoICLoRAGuideAdvanced" if attn is not None else "LTXAddVideoICLoRAGuide",
@@ -189,23 +189,23 @@ def _ltx_chunks(g, stack, images, offset, count, starts, L, plan, attn=None, til
         if decode == "rgb":
             chunks[f"chunk_{i}"] = crop.out(2)
             continue
-        dec = g.node("ComfyProAlpha_DecodeAlpha", samples=crop.out(2), vae=stack["vae"])
+        dec = g.node("AlphaPrime_DecodeAlpha", samples=crop.out(2), vae=stack["vae"])
         chunks[f"chunk_{i}"] = dec.out(0)
     if decode == "rgb":
-        return g.node("ComfyProAlpha_DecodeStitchRGB", plan=plan, vae=stack["vae"], **chunks).out(0)
+        return g.node("AlphaPrime_DecodeStitchRGB", plan=plan, vae=stack["vae"], **chunks).out(0)
     if tile is not None:
-        return g.node("ComfyProAlpha_DecodeStitch", plan=plan, vae=stack["vae"], **chunks).out(0)
-    return g.node("ComfyProAlpha_Stitch", plan=plan, **chunks).out(0)
+        return g.node("AlphaPrime_DecodeStitch", plan=plan, vae=stack["vae"], **chunks).out(0)
+    return g.node("AlphaPrime_Stitch", plan=plan, **chunks).out(0)
 
 
-class ComfyProAlphaGenerator(io.ComfyNode):
+class AlphaPrimeGenerator(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="ComfyProAlphaGenerator",
-            display_name="Comfy Pro Alpha Generator",
-            category="Comfy Compositing",
-            description="Comfy Pro Alpha Generator by Rikin Patel (Comfy Compositing). Matte ONE chosen subject with LTX-2.5 alpha-gen edge quality. Type what to find (person, dog, "
+            node_id="AlphaPrimeGenerator",
+            display_name="AlphaPrime",
+            category="AlphaPrime",
+            description="AlphaPrime (fork of Comfy Pro Alpha Generator by Rikin Patel). Matte ONE chosen subject with LTX-2.5 alpha-gen edge quality. Type what to find (person, dog, "
                         "car...), click Detect, click the subject; alt-click cuts parts, shift-click adds parts.",
             enable_expand=True,
             is_output_node=True,
@@ -225,7 +225,7 @@ class ComfyProAlphaGenerator(io.ComfyNode):
                 io.Combo.Input("render", options=RENDER, default=RENDER[0],
                                tooltip="preview chunk = first 49 frames from the pick frame"),
                 io.String.Input("picks", default="{}", multiline=False, tooltip="Set by the picker; JSON."),
-                io.String.Input("filename_prefix", default="comfy_pro_alpha/shot"),
+                io.String.Input("filename_prefix", default="alphaprime/shot"),
                 io.Combo.Input("format", options=["png16", "exr"], default="png16"),
                 # models (always visible)
                 _model_input("ltx_model", "LTX-2.5 model"),
@@ -358,7 +358,7 @@ class ComfyProAlphaGenerator(io.ComfyNode):
         # Sub-nodes link straight to whatever feeds our `images` input (no copy of the batch).
         src = cls.hidden.dynprompt.get_node(cls.hidden.unique_id)["inputs"]["images"]
         if p.get("plate") and p["plate"] != plate_fingerprint(images):
-            print("[ComfyProAlpha] warning: the plate changed since the subject was picked; picks may be off")
+            print("[AlphaPrime] warning: the plate changed since the subject was picked; picks may be off")
         everyone = bool(skip_sam3)
         pick = int(p["target"]["frame"]) if not everyone else int(p.get("frame", 0))
         start = 0 if render == RENDER[0] and (track_backward or everyone) else pick
@@ -395,10 +395,10 @@ class ComfyProAlphaGenerator(io.ComfyNode):
         if E.needs_proxy(W, H):  # v14: bigger than LTX's 1920x1088: matte a proxy, native tiles refine the edges
             NW, NH = W, H
             native_src = src
-            src = g.node("ComfyProAlpha_Proxy", images=native_src).out(0)
+            src = g.node("AlphaPrime_Proxy", images=native_src).out(0)
             W, H = E.proxy_size(W, H)
         if not everyone:
-            vid = g.node("ComfyProAlpha_LoadVideo", images=src, fps=fps)
+            vid = g.node("AlphaPrime_LoadVideo", images=src, fps=fps)
             sam = g.node("LoadSAM3Model", precision="auto")
 
         last = start + count - 1
@@ -415,7 +415,7 @@ class ComfyProAlphaGenerator(io.ComfyNode):
             if track_backward and frame > start:
                 # SAM3 tracks end_frame - start_frame + 1 frames in either direction: this reaches back to `start`
                 kw["masks_back"] = prop(2 * frame - start, "backward")
-            return g.node("ComfyProAlpha_TrackMasks", start=start, count=count, width=W, height=H, **kw).out(0)
+            return g.node("AlphaPrime_TrackMasks", start=start, count=count, width=W, height=H, **kw).out(0)
 
         def box_track(b):
             cx, cy, w, h = b["box"]
@@ -436,10 +436,10 @@ class ComfyProAlphaGenerator(io.ComfyNode):
         def union(masks):
             out = None
             for m in masks:
-                out = m if out is None else g.node("ComfyProAlpha_MaskMax", a=out, b=m).out(0)
+                out = m if out is None else g.node("AlphaPrime_MaskMax", a=out, b=m).out(0)
             return out
 
-        plate = g.node("ComfyProAlpha_Plate", images=src, start=start, count=count)
+        plate = g.node("AlphaPrime_Plate", images=src, start=start, count=count)
         refine_kw = {}
         if not everyone:
             # Target from a detection (box) or from a plain click anywhere (SAM3 point prompt, no Detect needed).
@@ -448,7 +448,7 @@ class ComfyProAlphaGenerator(io.ComfyNode):
             refine_kw = {k: v for k, v in (("adds", union([point_track(a) for a in in_range(p.get("adds", []))])),
                                            ("cuts", union([point_track(c) for c in in_range(p.get("cuts", []))])),
                                            ("others", union([box_track(o) for o in in_range(p.get("others", []))]))) if v is not None}
-            ref = g.node("ComfyProAlpha_Refine", plate=plate.out(0), target=target, vitmatte=vitmatte,
+            ref = g.node("AlphaPrime_Refine", plate=plate.out(0), target=target, vitmatte=vitmatte,
                          erode=erode, dilate=dilate, radius=stabilize_radius, **refine_kw)
             sel, refined, others = ref.out(0), ref.out(1), ref.out(2)
 
@@ -467,14 +467,14 @@ class ComfyProAlphaGenerator(io.ComfyNode):
             # resident models before the LTX sampler loads its weights.
             # The passthrough depends on `sel` so graph order guarantees
             # Refine finished; LTX/VAE patchers reload on demand.
-            model = g.node("ComfyProAlpha_FreeVram", model=model, depends=sel).out(0)
+            model = g.node("AlphaPrime_FreeVram", model=model, depends=sel).out(0)
         if fast_attention:
             if _kitchen_attention():
                 model = g.node("ModelAttentionBackend", model=model, attention="comfy kitchen attention").out(0)
             else:
-                print("[ComfyProAlpha] Comfy Kitchen attention unavailable (update ComfyUI); using PyTorch attention")
+                print("[AlphaPrime] Comfy Kitchen attention unavailable (update ComfyUI); using PyTorch attention")
         if text_encoder == BUILTIN:
-            empty = g.node("ComfyProAlpha_EmptyPrompt").out(0)
+            empty = g.node("AlphaPrime_EmptyPrompt").out(0)
             cond = g.node("LTXVConditioning", positive=empty, negative=empty, frame_rate=fps)
         else:
             clip = g.node("CLIPLoader", clip_name=text_encoder, type="ltxv")
@@ -502,21 +502,21 @@ class ComfyProAlphaGenerator(io.ComfyNode):
         ltx = ltx_pass(src, offset=start)  # full-precision upstream frames, no copy
         final_kw = {}
         if everyone:
-            ev = g.node("ComfyProAlpha_LtxSelection", ltx=ltx)
+            ev = g.node("AlphaPrime_LtxSelection", ltx=ltx)
             sel, refined, others = ev.out(0), ev.out(1), ev.out(2)
             final_kw["everyone"] = True
         v13 = overlap_mode and bool({"others", "cuts"} & refine_kw.keys())
         if overlap_mode and not v13:  # nobody else to order against: v12 does it
-            print("[ComfyProAlpha] Overlap (v13): no other subjects picked, using Best (v12)")
+            print("[AlphaPrime] Overlap (v13): no other subjects picked, using Best (v12)")
         if v13:  # the target, and everyone else in one pass (fixed cost however many people are excluded)
             final_kw["attn_target"] = ltx_pass(src, offset=start, attn=sel)
             final_kw["attn_others"] = ltx_pass(src, offset=start, attn=others)
             if v13_depth:
-                final_kw["depth"] = g.node("ComfyProAlpha_Depth", plate=plate.out(0)).out(0)
+                final_kw["depth"] = g.node("AlphaPrime_Depth", plate=plate.out(0)).out(0)
             final_kw.update(hair_guide=hair_guide, hair_radius=hair_radius, occluder_reach=occluder_reach,
                             limb_cap=limb_cap, front_smoothing=front_smoothing)
         elif best or overlap_mode:
-            iso = g.node("ComfyProAlpha_Isolate", plate=src, start=start, selection=sel, others=others,
+            iso = g.node("AlphaPrime_Isolate", plate=src, start=start, selection=sel, others=others,
                          grow=6, blur=6.0)
             final_kw["ltx_isolated"] = ltx_pass(iso.out(0))
         if native_src is not None:
@@ -525,12 +525,12 @@ class ComfyProAlphaGenerator(io.ComfyNode):
                 config = {"W": NW, "H": NH, "start": start, "count": count, "L": L, "starts": starts,
                           "links": {"selection": sel, "others": others, "plate": native_src,
                                     "stack": {k: v for k, v in stack.items() if not k.startswith("attn")}}}
-                edges = g.node("ComfyProAlpha_NativeEdges", selection=sel, config=json.dumps(config), plate=native_src,
+                edges = g.node("AlphaPrime_NativeEdges", selection=sel, config=json.dumps(config), plate=native_src,
                                others=others, model=stack["model"], positive=stack["pos"], negative=stack["neg"],
                                vae=stack["vae"], audio_latent=stack["alat"], lora_scale=stack["lora_scale"],
                                noise=stack["noise"], sampler=stack["sampler"], sigmas=stack["sigmas"])
                 final_kw.update(tiles=edges.out(0), coverage=edges.out(1), tile_count=edges.out(2))
-        final = g.node("ComfyProAlpha_Final", plate=plate.out(0), ltx=ltx, selection=sel, refined=refined,
+        final = g.node("AlphaPrime_Final", plate=plate.out(0), ltx=ltx, selection=sel, refined=refined,
                        others=others, near_px=near_px, filename_prefix=prefix, format=format,
                        first_frame=first_frame + start, save=True, qc=True,
                        comp=comp_wired and edge_colour == "off", **final_kw)
@@ -548,13 +548,13 @@ class ComfyProAlphaGenerator(io.ComfyNode):
                 cmodel = g.node("ModelAttentionBackend", model=cmodel, attention="comfy kitchen attention").out(0)
             cstack = {**stack, "model": cmodel, "lora_scale": cl.out(1)}
             ec_kw["clean_plate"] = _ltx_chunks(g, cstack, src, start, count, starts, L, plan, decode="rgb")
-        ec = g.node("ComfyProAlpha_EdgeColour", images=native_src if native_src is not None else src, start=start,
+        ec = g.node("AlphaPrime_EdgeColour", images=native_src if native_src is not None else src, start=start,
                     alpha=final.out(0), info=final.out(2), mode=edge_colour, filename_prefix=prefix, format=format,
                     first_frame=first_frame + start, comp=comp_wired, others=others, **ec_kw)
         return io.NodeOutput(final.out(0), ec.out(0), expand=g.finalize())
 
 
-class LegacySelectiveMatte(ComfyProAlphaGenerator):
+class LegacySelectiveMatte(AlphaPrimeGenerator):
     """The node's id before the rename. Workflows saved with it still open and run; hidden from the node menu."""
 
     @classmethod
