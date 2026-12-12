@@ -35,17 +35,6 @@ if folder_paths is not None:
         from server import PromptServer
         from aiohttp import web as _web
 
-        @PromptServer.instance.routes.get("/alphaprime/list")
-        async def _ap_list(request):
-            d = request.query.get("dir") or folder_paths.get_input_directory()
-            try:
-                names = sorted(os.listdir(d))
-            except OSError as e:
-                return _web.json_response({"error": str(e)}, status=400)
-            entries = [{"name": n, "dir": os.path.isdir(os.path.join(d, n)),
-                        "path": os.path.join(d, n)} for n in names]
-            return _web.json_response({"dir": d, "parent": os.path.dirname(d.rstrip("\\/")) or d,
-                                       "entries": entries})
     except Exception as _e:
         print(f"[AlphaPrime] browse route unavailable: {_e}")
     try:
@@ -56,7 +45,8 @@ if folder_paths is not None:
             name = os.path.basename(field.filename or "plate")
             dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime")
             os.makedirs(dest_dir, exist_ok=True)
-            dest = os.path.join(dest_dir, name)
+            import hashlib as _hl, time as _t
+            dest = os.path.join(dest_dir, _hl.sha1(f"{name}{_t.time()}".encode()).hexdigest()[:8] + "_" + name)
             with open(dest, "wb") as f:
                 while True:
                     chunk = await field.read_chunk()
@@ -71,7 +61,7 @@ if folder_paths is not None:
         async def _ap_seqinfo(request):
             import re as _re
             path = request.query.get("path", "")
-            m = _re.search(r"(\d+)(\.[^.]+)$", os.path.basename(path))
+            m = _re.search(r"(\d+)(\.(?:png|jpg|jpeg|exr|tif|tiff|webp))$", os.path.basename(path), _re.I)
             if not m:
                 return _web.json_response({"path": path, "first": 0, "last": 0})
             digits, ext = m.group(1), m.group(2)

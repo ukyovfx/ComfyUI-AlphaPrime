@@ -13,7 +13,7 @@ import { api } from "../../scripts/api.js";
 const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
-const VERSION = "0.6.0";
+const VERSION = "0.2.0";
 const ADVANCED = ["quality", "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "control_after_generate", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
@@ -485,13 +485,13 @@ class Picker {
         const chip = el("span", "sm-file warn"); this.fileChip = chip;
         const sel = el("select", "sm-select"); this.presetSel = sel;
         sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
-        for (const [v, t] of [["fast", "Preset: Fast"], ["best", "Preset: Best"], ["everyone", "Preset: Everyone (no pick)"]]) {
+        for (const [v, t] of [["draft", "Preset: Draft"], ["fast", "Preset: Fast"], ["best", "Preset: Best"], ["everyone", "Preset: Everyone (no pick)"]]) {
             const o = el("option", null, t); o.value = v; sel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
         sel.onchange = () => {
             if (this.w.skip_sam3) this.w.skip_sam3.value = sel.value === "everyone";
-            if (this.w.quality) this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
+            if (this.w.quality) this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : sel.value === "draft" ? "Draft (preview, 1 LTX pass, no native edges)" : "Fast (v7, 1 LTX pass)";
             this.syncQuality();
         };
         preset.append(chip, el("span", "sm-sp"), sel);
@@ -654,6 +654,7 @@ class Picker {
                 } catch { this.w.plate_path.value = f.path; }
                 return this.loadPlate();
             }
+            if (/\d+\.[^.]+$/.test(f.name) && !confirm("This looks like one frame of a sequence.\nBrowse uploads a single file only.\nFor a sequence, cancel and type the #### pattern in the plate field.\n\nContinue with 1 frame?")) return;
             const fd = new FormData(); fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
