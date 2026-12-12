@@ -654,9 +654,10 @@ class Picker {
                 try {
                     const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(f.path)}`)).json();
                     this.w.plate_path.value = info.path;
-                    if (this.w.plate_first) this.w.plate_first.value = info.first;
+                    const sel = parseInt((f.path.match(/(\d+)\.[^.]+$/) || [])[1], 10);
+                    if (this.w.plate_first) this.w.plate_first.value = Number.isFinite(sel) ? sel : info.first;
                     if (this.w.plate_last) this.w.plate_last.value = info.last;
-                    if (this.w.first_frame) this.w.first_frame.value = info.first || 1;
+                    if (this.w.first_frame) this.w.first_frame.value = (Number.isFinite(sel) ? sel : info.first) || 1;
                 } catch { this.w.plate_path.value = f.path; }
                 return this.loadPlate();
             }
