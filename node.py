@@ -368,7 +368,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         return True
 
     @classmethod
-    def execute(cls, images, fps, first_frame, quality, render, picks, filename_prefix, format, ltx_model, alpha_lora, text_encoder,
+    def execute(cls, images=None, fps=24.0, first_frame, quality, render, picks, filename_prefix, format, ltx_model, alpha_lora, text_encoder,
                 video_vae, audio_vae, vitmatte, chunk, overlap, seed, erode, dilate, near_px, stabilize_radius,
                 sam3_threshold, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
