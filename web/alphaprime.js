@@ -373,9 +373,19 @@ class Picker {
     }
 
     writePicks() {
-        this.w.picks.value = JSON.stringify(this.picks);
+        const v = JSON.stringify(this.picks);
+        if (v !== this.w.picks.value) { (this.undoStack ??= []).push(this.w.picks.value); if (this.undoStack.length > 50) this.undoStack.shift(); }
+        this.w.picks.value = v;
         this.node.setDirtyCanvas(true, true);
         this.updateStatus();
+    }
+
+    undo() {
+        const prev = this.undoStack?.pop();
+        if (prev == null) return;
+        this.w.picks.value = prev;
+        this.picks = this.readPicks();
+        this.restoreDetections().then(() => this.render());
     }
 
     // ------------------------------------------------------------ DOM
@@ -468,6 +478,11 @@ class Picker {
         this.hint = el("div", "sm-hint");
         view.append(this.canvas, this.hint, this.tabs, this.findEl, this.emptyCard);
         this.canvas.addEventListener("pointerdown", (e) => this.onPointer(e));
+        this.canvas.tabIndex = 0;
+        this.canvas.addEventListener("keydown", (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
+            if (e.key.toLowerCase() === "m") { this.maskHidden = !this.maskHidden; this.render(); }
+        });
         this.canvas.addEventListener("pointermove", (e) => { if (e.buttons && this.tab === "result") this.onPointer(e); });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
         new ResizeObserver(() => this.render()).observe(view);
@@ -1119,7 +1134,7 @@ class Picker {
         if (this.img) g.drawImage(this.img, r.x, r.y, r.w, r.h);
 
         const d = this.picks.detect;
-        const onDetect = d && d.frame === this.frame;
+        const onDetect = d && d.frame === this.frame && !this.maskHidden;
         if (onDetect) {
             for (const p of this.subjects) {
                 const isT = this.picks.target?.id === p.id;
