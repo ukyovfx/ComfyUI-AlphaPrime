@@ -1033,7 +1033,7 @@ class DetectReport(io.ComfyNode):
             subjects.append({"id": len(subjects), "box": [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0],
                            "area": float((mk > 0.5).mean()),
                            "mask": {"filename": name, "subfolder": sub, "type": "temp"}})
-        return io.NodeOutput(ui={"comfy_pro_alpha_detect": [{"frame": frame, "token": token, "subjects": subjects}]})
+        return io.NodeOutput(ui={"alphaprime_detect": [{"frame": frame, "token": token, "subjects": subjects}]})
 
 
 class PartReport(io.ComfyNode):
@@ -1055,7 +1055,7 @@ class PartReport(io.ComfyNode):
         os.makedirs(os.path.join(tmp, sub), exist_ok=True)
         name = f"part_{token}.png"
         Image.fromarray(((m > 0.5) * 255).astype(np.uint8), "L").save(os.path.join(tmp, sub, name))
-        return io.NodeOutput(ui={"comfy_pro_alpha_part": [{"token": token,
+        return io.NodeOutput(ui={"alphaprime_part": [{"token": token,
                                                           "mask": {"filename": name, "subfolder": sub, "type": "temp"}}]})
 
 

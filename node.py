@@ -375,7 +375,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0):
         p = json.loads(picks)
-        n_video, H, W = images.shape[:3]
+        n_video, H, W = images.shape[:3] if images is not None else (0, 0, 0)
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
             ("ltx_model", ltx_model), ("alpha_lora", alpha_lora), ("video_vae", video_vae), ("audio_vae", audio_vae)))
         if text_encoder != BUILTIN:

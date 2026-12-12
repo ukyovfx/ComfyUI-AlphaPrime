@@ -251,7 +251,9 @@ async function runHelper(prompt, reportId, key, onWait) {
             }
         };
         settle();
+        const deadline = Date.now() + 600000;
         timer = setInterval(async () => {
+            if (Date.now() > deadline) return finish(reject, new Error("helper timed out (10 min)"));
             try {
                 const h = await (await api.fetchApi(`/history/${pid}`)).json();
                 const entry = h[pid];
