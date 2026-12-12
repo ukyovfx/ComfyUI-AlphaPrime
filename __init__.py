@@ -48,3 +48,21 @@ if folder_paths is not None:
                                        "entries": entries})
     except Exception as _e:
         print(f"[AlphaPrime] browse route unavailable: {_e}")
+    try:
+        @PromptServer.instance.routes.post("/alphaprime/upload")
+        async def _ap_upload(request):
+            reader = await request.multipart()
+            field = await reader.next()
+            name = os.path.basename(field.filename or "plate")
+            dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, name)
+            with open(dest, "wb") as f:
+                while True:
+                    chunk = await field.read_chunk()
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            return _web.json_response({"path": dest})
+    except Exception as _e:
+        print(f"[AlphaPrime] upload route unavailable: {_e}")

@@ -634,37 +634,22 @@ class Picker {
         return runHelper({ ...up.prompt, ...build(up.images, up.firstFrame) }, reportId, key, onWait);
     }
 
-    async browsePlate(dir) {
-        let data;
-        try { data = await (await api.fetchApi("/alphaprime/list" + (dir ? `?dir=${encodeURIComponent(dir)}` : ""))).json(); }
-        catch (e) { return alert("Browse failed (restart ComfyUI?): " + e.message); }
-        if (data.error) return alert(data.error);
-        const overlay = el("div"); overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:grid;place-items:center";
-        const box = el("div"); box.style.cssText = "background:#111;color:#f5f5f5;border:1px solid #ff7a1a;border-radius:14px;padding:18px;width:min(720px,92vw);max-height:82vh;overflow:auto;font:14px sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6)";
-        const head = el("div", null, "Select plate"); head.style.cssText = "font-size:17px;font-weight:700;margin-bottom:4px";
-        const pathEl = el("div", null, data.dir); pathEl.style.cssText = "color:#a3a3a3;font-size:12px;margin-bottom:12px;word-break:break-all";
-        box.append(head, pathEl);
-        const grid = el("div"); grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px";
-        const card = (icon, label, fn) => {
-            const b = el("button"); b.style.cssText = "background:#1c1c1c;border:1px solid #333;border-radius:10px;color:#f5f5f5;padding:12px 10px;text-align:left;cursor:pointer;min-height:64px";
-            b.onmouseenter = () => b.style.borderColor = "#ff7a1a"; b.onmouseleave = () => b.style.borderColor = "#333";
-            const i = el("div", null, icon); i.style.cssText = "color:#ff7a1a;font-size:18px;margin-bottom:6px";
-            const t = el("div", null, label); t.style.cssText = "font-size:13px;word-break:break-all;line-height:1.3";
-            b.append(i, t); b.onclick = fn; grid.append(b);
+    browsePlate() {
+        // Native OS file dialog (Explorer/Finder) via a file input; the file is uploaded to the
+        // ComfyUI input folder and plate_path points at the uploaded copy.
+        const input = el("input"); input.type = "file";
+        input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
+        input.onchange = async () => {
+            const f = input.files?.[0]; if (!f) return;
+            if (f.path && this.w.plate_path) { this.w.plate_path.value = f.path; return this.loadPlate(); }
+            const fd = new FormData(); fd.append("file", f);
+            try {
+                const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
+                if (this.w.plate_path) this.w.plate_path.value = data.path;
+                this.loadPlate();
+            } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
         };
-        card("↩", ".. up", () => { overlay.remove(); this.browsePlate(data.parent); });
-        const media = /\.(mp4|mov|mkv|webm|avi|m4v|png|jpg|jpeg|exr|tif|tiff|webp)$/i;
-        for (const e of data.entries) {
-            if (!e.dir && !media.test(e.name)) continue;
-            card(e.dir ? "▸" : "▶", e.name, () => {
-                overlay.remove();
-                if (e.dir) this.browsePlate(e.path);
-                else { if (this.w.plate_path) this.w.plate_path.value = e.path; this.loadPlate(); }
-            });
-        }
-        box.append(grid); overlay.append(box);
-        overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
-        document.body.append(overlay);
+        input.click();
     }
 
     async loadPlate() {
