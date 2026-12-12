@@ -741,8 +741,18 @@ class Picker {
         if (p.target) kids.unshift(chip(TARGET, p.target.box ? `target #${p.target.id + 1} (frame ${this.num(p.target.frame)})`
             : `target: clicked object (frame ${this.num(p.target.frame)})`));
         if (p.others.length) kids.push(chip(COLORS[0], `excluded ${p.others.length}`));
-        if (p.cuts.length) kids.push(chip(CUT, `cuts ${p.cuts.length}`));
-        if (p.adds.length) kids.push(chip(ADD, `adds ${p.adds.length}`));
+        for (const [kind, color, sym] of [["cuts", CUT, "×"], ["adds", ADD, "+"]])
+            p[kind].forEach((c, i) => {
+                const elc = chip(color, `${sym} f${this.num(c.frame)}`);
+                elc.title = "Click: jump / Alt+click: delete";
+                elc.style.cursor = "pointer";
+                elc.onclick = (e) => {
+                    if (e.altKey) { this.picks[kind].splice(i, 1); this.writePicks(); }
+                    else this.seek(c.frame);
+                    this.render();
+                };
+                kids.push(elc);
+            });
         if (this.info?.frames) {  // rough render estimate from measured 5080 runs
             const q = String(this.w.quality?.value || "");
             const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
