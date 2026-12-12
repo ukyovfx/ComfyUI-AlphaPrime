@@ -14,15 +14,17 @@ const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
 const VERSION = "0.6.0";
-const ADVANCED = ["text_encoder", "chunk", "overlap", "fast_attention",
-    "seed", "control_after_generate", "erode", "dilate", "near_px", "stabilize_radius", "sam3_threshold"];
+const ADVANCED = ["quality", "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
+    "chunk", "overlap", "fast_attention", "seed", "control_after_generate", "erode", "dilate", "near_px",
+    "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
+    "native_edges", "edge_colour", "track_backward"];
 const HIDDEN = ["picks", "render"];
 // Overlap (v13) tuning: listed with the other Advanced settings, greyed out while the v13 switch is off
 const V13_ADVANCED = ["attn_grow", "attn_blur", "attn_strength", "occluder_reach", "limb_cap", "front_smoothing"];
 // Comfy Compositing brand (comfycompositing.com), adapted to ComfyUI's dark canvas.
 const BRAND = {
-    navy: "#12122a", navy2: "#1a1a36", navy3: "#24244a", line: "#34345e", text: "#ececf6", muted: "#9696b8",
-    blue: "#63b3ed", purple: "#9a75ea", amber: "#f6a94a", good: "#5dd39e", bad: "#f26d7d",
+    navy: "#0a0a0a", navy2: "#141414", navy3: "#1f1f1f", line: "#3a3a3a", text: "#f5f5f5", muted: "#a3a3a3",
+    blue: "#ff7a1a", purple: "#ff9e4a", amber: "#ff7a1a", good: "#5dd39e", bad: "#f26d7d",
 };
 const COLORS = [BRAND.blue, BRAND.purple, "#5fd4c8", "#e6d94a", "#ff7eb6", "#8bd450", "#c3a6ff", "#9aa4b2"];
 const TARGET = BRAND.amber, CUT = BRAND.bad, ADD = BRAND.good;
@@ -31,7 +33,25 @@ const MAX_OTHERS = 8;  // excluded detections (one SAM3 track each)
 const SANS = `"Hanken Grotesk", "Segoe UI", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", "Cascadia Mono", Consolas, monospace`;
 const css = `
-.sm-root{display:flex;flex-direction:column;gap:7px;font:12px/1.35 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box}
+.sm-root{display:flex;flex-direction:column;gap:9px;font:12px/1.35 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
+.sm-preset{display:flex;align-items:center;gap:10px;min-height:30px}
+.sm-file{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:62%;height:26px;box-sizing:border-box;padding:0 11px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:11px/1 ${MONO};color:${BRAND.muted}}
+.sm-file .sm-dot{flex:0 0 7px}.sm-file span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-file.ok{border-color:${BRAND.good}66;color:${BRAND.text}}.sm-file.warn{border-color:${BRAND.amber}88;color:${BRAND.text}}
+.sm-select{appearance:none;-webkit-appearance:none;color-scheme:dark;height:30px;box-sizing:border-box;min-width:210px;max-width:100%;padding:0 32px 0 12px;background:${BRAND.navy2} url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23ff7a1a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 11px center;color:${BRAND.text};border:1px solid ${BRAND.line};border-radius:8px;font:600 12.5px/1 ${SANS};cursor:pointer;outline:none}
+.sm-select:hover{border-color:${BRAND.amber}}.sm-select:focus-visible{border-color:${BRAND.amber};box-shadow:0 0 0 2px ${BRAND.amber}55}
+.sm-select option{background:${BRAND.navy3};color:${BRAND.text};font:600 12.5px ${SANS}}
+.sm-empty-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.sm-empty::before{content:"";position:absolute;inset:12px;border:1.5px dashed ${BRAND.line};border-radius:12px;pointer-events:none;transition:border-color .12s,background .12s}
+.sm-empty.drag::before{border-color:${BRAND.amber};background:${BRAND.amber}14}
+.sm-dlg-ov{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9999;display:grid;place-items:center}
+.sm-dlg{display:flex;flex-direction:column;gap:8px;background:${BRAND.navy2};color:${BRAND.text};border:1px solid ${BRAND.amber};border-radius:12px;padding:14px;width:min(640px,90vw);max-height:80vh;box-sizing:border-box;font:13px/1.35 ${SANS}}
+.sm-dlg-head{font:700 12.5px/1.35 ${MONO};word-break:break-all;color:${BRAND.text};padding-bottom:8px;border-bottom:1px solid ${BRAND.line}}
+.sm-dlg-list{overflow:auto;display:flex;flex-direction:column;gap:1px}
+.sm-dlg-row{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;color:${BRAND.text};padding:6px 8px;cursor:pointer;font:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm-dlg-row:hover,.sm-dlg-row:focus-visible{background:${BRAND.navy3};outline:none;color:${BRAND.amber}}
+.sm-dlg-row.dim{color:${BRAND.muted}}.sm-dlg-row.dir{font-weight:600}
+.sm-dlg-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid ${BRAND.line}}
 .sm-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .sm-root [hidden]{display:none!important}
 .sm-sp{flex:1 1 0;min-width:0}
@@ -51,7 +71,7 @@ const css = `
 .sm-btn,.sm-find,.sm-seg{--h:30px;height:var(--h);box-sizing:border-box;border-radius:8px}
 .sm-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.text};cursor:pointer;font:600 12px/1 ${SANS};white-space:nowrap;text-decoration:none}
 .sm-btn svg{width:14px;height:14px;flex:0 0 14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
-.sm-btn:hover{background:${BRAND.navy3};border-color:#4a4a80}
+.sm-btn:hover{background:${BRAND.navy3};border-color:${BRAND.amber}}
 .sm-btn.primary{background:${BRAND.amber};border-color:${BRAND.amber};color:${BRAND.navy}}
 .sm-btn.primary svg{fill:currentColor;stroke:none;opacity:1}
 .sm-btn.primary:hover{filter:brightness(1.07)}
@@ -67,9 +87,9 @@ const css = `
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
 .sm-input::placeholder{color:${BRAND.muted}}
 .sm-find .sm-btn{height:auto;border:0;border-left:1px solid ${BRAND.line};border-radius:0}
-.sm-view{position:relative;flex:1 1 auto;min-height:120px;background:#0b0b1d;border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
+.sm-view{position:relative;flex:1 1 auto;min-height:120px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
-.sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0b0b1dcc;border-radius:8px;padding:5px 9px;pointer-events:none}
+.sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
 .sm-dot{width:7px;height:7px;border-radius:50%}
 .sm-scrub{display:flex;gap:8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{flex:1;accent-color:${BRAND.purple}}
@@ -89,12 +109,12 @@ const css = `
 .sm-ver{font:500 10.5px/1 ${MONO};color:${BRAND.muted};border:1px solid ${BRAND.line};border-radius:5px;padding:2px 5px}
 .sm-by{font:12px/1.3 ${SANS};color:${BRAND.muted}}.sm-by b{color:${BRAND.text};font-weight:600}
 .sm-more{margin-left:auto;flex:0 0 auto;height:30px;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;font:600 12px/1 ${SANS};color:${BRAND.text};background:${BRAND.navy2};border:1px solid ${BRAND.line};border-radius:8px;padding:0 12px}
-.sm-about summary:hover .sm-more{background:${BRAND.navy3};border-color:#4a4a80}
+.sm-about summary:hover .sm-more{background:${BRAND.navy3};border-color:${BRAND.amber}}
 .sm-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
 .sm-about[open] .sm-more::after{transform:translateY(1px) rotate(-135deg)}
 .sm-motif{display:inline-flex;align-items:center;gap:0;flex:0 0 auto}
 .sm-motif i{width:8px;height:8px;border-radius:50%;display:block}.sm-motif s{width:12px;border-top:1.5px dashed ${BRAND.muted};display:block;opacity:.7}
-.sm-about-body{display:grid;gap:10px;padding:2px 14px 14px;font:12.5px/1.5 ${SANS};color:#c6c6de;max-width:72ch}
+.sm-about-body{display:grid;gap:10px;padding:2px 14px 14px;font:12.5px/1.5 ${SANS};color:#d4d4d4;max-width:72ch}
 .sm-about-body p{margin:0}
 .sm-about-links{display:flex;gap:8px;flex-wrap:wrap}
 .sm-about-links a{text-decoration:none}
@@ -391,9 +411,26 @@ class Picker {
         this.loadBtn.title = "Run the nodes feeding 'images' and show the plate here";
         this.loadBtn.onclick = () => this.loadPlate();
         this.emptyCard = el("div", "sm-empty");
-        this.emptyTitle = el("div", "sm-empty-title", "Step 1: show the plate");
+        this.emptyTitle = el("div", "sm-empty-title", "Drop plate here");
         this.emptyText = el("div", "sm-empty-text");
-        this.emptyCard.append(this.emptyTitle, this.loadBtn, this.emptyText);
+        this.browseBtn = btn("", "plate", "Browse file…");
+        this.browseBtn.onclick = () => this.browsePlate();
+        const emptyActions = el("div", "sm-empty-actions");
+        emptyActions.append(this.loadBtn, this.browseBtn);
+        this.emptyCard.append(this.emptyTitle, emptyActions, this.emptyText);
+        // Keep presses on the card (buttons) away from the graph canvas so they always register as clicks.
+        for (const ev of ["pointerdown", "mousedown", "dblclick"]) this.emptyCard.addEventListener(ev, (e) => e.stopPropagation());
+        // Drag & drop a video / image file onto the node (path via Electron file.path when available).
+        this.emptyCard.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); this.emptyCard.classList.add("drag"); });
+        this.emptyCard.addEventListener("dragleave", () => this.emptyCard.classList.remove("drag"));
+        this.emptyCard.addEventListener("drop", (e) => {
+            e.preventDefault(); e.stopPropagation();  // not the app's own drop handler (it would open the file as a workflow)
+            this.emptyCard.classList.remove("drag");
+            const f = e.dataTransfer?.files?.[0];
+            const path = f?.path || e.dataTransfer?.getData("text/plain");
+            if (path && this.w.plate_path) { this.w.plate_path.value = path; this.loadPlate(); }
+            else alert("AlphaPrime: could not get the file path from the drop. Use Browse file…");
+        });
         this.promptBox = el("input", "sm-input");
         this.promptBox.placeholder = "person, dog, bike…";
         this.promptBox.title = "What to detect. Comma-separate several (e.g. 'dog, person' to also exclude people)";
@@ -442,27 +479,90 @@ class Picker {
 
         this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
-        root.append(stepper, view, this.scrub, this.status, this.qc, this.actions, aboutPanel());
+        const preset = el("div", "sm-preset");
+        const chip = el("span", "sm-file warn"); this.fileChip = chip;
+        const sel = el("select", "sm-select"); this.presetSel = sel;
+        sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
+        for (const [v, t] of [["fast", "Preset: Fast"], ["best", "Preset: Best"], ["everyone", "Preset: Everyone (no pick)"]]) {
+            const o = el("option", null, t); o.value = v; sel.append(o);
+        }
+        for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
+        sel.onchange = () => {
+            if (this.w.skip_sam3) this.w.skip_sam3.value = sel.value === "everyone";
+            if (this.w.quality) this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
+            this.syncQuality();
+        };
+        preset.append(chip, el("span", "sm-sp"), sel);
+        root.append(preset, stepper, view, this.scrub, this.status, this.qc, this.actions, aboutPanel());
 
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
         this.widget = this.node.addDOMWidget("pro_alpha_ui", "sm-ui", root, {
-            serialize: false, hideOnZoom: false, getMinHeight: () => 420,
+            serialize: false, hideOnZoom: false, getMinHeight: () => 440,
         });
         // The frontend's side panel (Parameters / app mode) draws a copy of each widget and writes ITS width into
         // widget.width; the canvas then sizes our panel to that (~265 px) instead of the node. Always use node width.
         Object.defineProperty(this.widget, "width", { configurable: true, get: () => undefined, set: () => {} });
 
+        // Integrated Read layout: plate first, then the few render choices, panel last.
+        const ORDER = ["plate_path", "plate_first", "plate_last", "fps", "first_frame", "quality",
+                       "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale"];
+        this.node.widgets.sort((a, b) => {
+            const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
+            if (a.name === "pro_alpha_ui") return 1;
+            if (b.name === "pro_alpha_ui") return -1;
+            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+        });
         HIDDEN.forEach((n) => hideWidget(this.w[n]));
         ADVANCED.forEach((n) => hideWidget(this.w[n]));
-        for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3"]) {
+        for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
             const cb = w.callback;
             w.callback = (...a) => { const r = cb?.apply(w, a); this.syncQuality(); return r; };
         }
+        // Typing / changing the plate path updates the file chip (the widget callback only fires on edit).
+        if (this.w.plate_path) {
+            const cb = this.w.plate_path.callback;
+            this.w.plate_path.callback = (...a) => { const r = cb?.apply(this.w.plate_path, a); this.updateStatus(); return r; };
+        }
         this.syncQuality();
         this.updateStatus();
+    }
+
+    /** Preset select mirrors the widgets (reopened workflow, or the user changed Quality / skip_sam3 directly). */
+    syncPreset() {
+        if (!this.presetSel) return;
+        const q = String(this.w.quality?.value ?? "");
+        this.presetSel.value = this.everyone() ? "everyone" : q.startsWith("Best") ? "best" : "fast";
+    }
+
+    /** File chip: which plate the node is set up to read, and whether it is loaded. */
+    updateFileChip() {
+        const c = this.fileChip;
+        if (!c) return;
+        const path = String(this.w.plate_path?.value || "").trim();
+        const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+        const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
+        let state = "warn", text, title = path;
+        if (this.info && (this.loadedSrc === undefined || this.loadedSrc === path)) {
+            state = "ok";
+            text = `${path ? base(path) : "images input"} · ${this.info.width}×${this.info.height} · ${this.info.frames} fr`;
+        } else if (this.info && this.loadedSrc !== path) {
+            text = `${path ? base(path) : "images input"} · changed, Load plate again`;
+        } else if (path) {
+            text = `${base(path)} · not loaded`;
+        } else if (linked) {
+            text = "images connected · not loaded";
+            title = "Click Load plate to show it here";
+        } else {
+            text = "no plate";
+            title = "Drop a file, Browse, or connect 'images'";
+        }
+        const dot = el("span", "sm-dot"); dot.style.background = state === "ok" ? BRAND.good : BRAND.amber;
+        c.replaceChildren(dot, el("span", null, text));
+        c.className = `sm-file ${state}`;
+        c.title = title;
     }
 
     /** Overlap (v13) replaces the quality setting. Every control stays VISIBLE (hidden ones get missed) and is
@@ -493,6 +593,7 @@ class Picker {
             ? "Matte the whole plate (picks are tracked backward and forward) and save the files"
             : "Matte every frame from the pick frame to the end and save the files";
         this.previewBtn.title = `Matte 49 frames from the ${everyone ? "scrubber" : "pick"} frame (a few minutes) to check the edges first`;
+        this.syncPreset();
         if (this.steps) this.syncUI();  // "matte everyone" needs no subject: enables Preview / Render
         this.fitNode();
     }
@@ -507,8 +608,13 @@ class Picker {
         const { output } = await app.graphToPrompt();
         const me = output[String(this.node.id)];
         if (!me) throw new Error(`The ${TITLE} node is muted or bypassed.`);
-        const images = me.inputs.images;
-        if (!Array.isArray(images)) throw new Error("Connect the plate to the 'images' input first.");
+        let images = me.inputs.images;
+        if (!Array.isArray(images)) {
+            const pp = this.w.plate_path?.value;
+            if (!pp) throw new Error("Set 'plate file / sequence' or connect the images input.");
+            return { prompt: { pi: { class_type: "AlphaPrime_PlateInput", inputs: { path: pp, first: this.w.plate_first?.value || 0, last: this.w.plate_last?.value || 0 } } },
+                     images: ["pi", 0], firstFrame: me.inputs.first_frame ?? 1 };
+        }
         const prompt = {};
         const visit = (id) => {
             if (prompt[id] || !output[id]) return;
@@ -528,6 +634,39 @@ class Picker {
         return runHelper({ ...up.prompt, ...build(up.images, up.firstFrame) }, reportId, key, onWait);
     }
 
+    async browsePlate(dir) {
+        let data;
+        try { data = await (await api.fetchApi("/alphaprime/list" + (dir ? `?dir=${encodeURIComponent(dir)}` : ""))).json(); }
+        catch (e) { return alert("Browse failed (restart ComfyUI?): " + e.message); }
+        if (data.error) return alert(data.error);
+        const overlay = el("div"); overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:grid;place-items:center";
+        const box = el("div"); box.style.cssText = "background:#111;color:#f5f5f5;border:1px solid #ff7a1a;border-radius:14px;padding:18px;width:min(720px,92vw);max-height:82vh;overflow:auto;font:14px sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6)";
+        const head = el("div", null, "Select plate"); head.style.cssText = "font-size:17px;font-weight:700;margin-bottom:4px";
+        const pathEl = el("div", null, data.dir); pathEl.style.cssText = "color:#a3a3a3;font-size:12px;margin-bottom:12px;word-break:break-all";
+        box.append(head, pathEl);
+        const grid = el("div"); grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px";
+        const card = (icon, label, fn) => {
+            const b = el("button"); b.style.cssText = "background:#1c1c1c;border:1px solid #333;border-radius:10px;color:#f5f5f5;padding:12px 10px;text-align:left;cursor:pointer;min-height:64px";
+            b.onmouseenter = () => b.style.borderColor = "#ff7a1a"; b.onmouseleave = () => b.style.borderColor = "#333";
+            const i = el("div", null, icon); i.style.cssText = "color:#ff7a1a;font-size:18px;margin-bottom:6px";
+            const t = el("div", null, label); t.style.cssText = "font-size:13px;word-break:break-all;line-height:1.3";
+            b.append(i, t); b.onclick = fn; grid.append(b);
+        };
+        card("↩", ".. up", () => { overlay.remove(); this.browsePlate(data.parent); });
+        const media = /\.(mp4|mov|mkv|webm|avi|m4v|png|jpg|jpeg|exr|tif|tiff|webp)$/i;
+        for (const e of data.entries) {
+            if (!e.dir && !media.test(e.name)) continue;
+            card(e.dir ? "▸" : "▶", e.name, () => {
+                overlay.remove();
+                if (e.dir) this.browsePlate(e.path);
+                else { if (this.w.plate_path) this.w.plate_path.value = e.path; this.loadPlate(); }
+            });
+        }
+        box.append(grid); overlay.append(box);
+        overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+        document.body.append(overlay);
+    }
+
     async loadPlate() {
         this.loadBtn.disabled = true;
         this.loadBtn.label.textContent = "Loading…";
@@ -537,6 +676,7 @@ class Picker {
             }), "pp", "alphaprime_plate");
             const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
             this.info = info;
+            this.loadedSrc = String(this.w.plate_path?.value || "").trim();
             this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
             this.picks.view = info;
             if (changed && this.picks.target) {
@@ -595,6 +735,7 @@ class Picker {
         if (p.cuts.length) kids.push(chip(CUT, `cuts ${p.cuts.length}`));
         if (p.adds.length) kids.push(chip(ADD, `adds ${p.adds.length}`));
         this.status.replaceChildren(...kids);
+        this.updateFileChip();
         this.syncUI();
     }
 
@@ -629,9 +770,11 @@ class Picker {
         }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
         this.emptyCard.hidden = plate || this.tab === "result";
+        const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
-            : "First connect a video to the 'images' input (Load Video, or Load Plate Sequence for EXRs).";
+            : hasPath ? "Plate file is set. Click Load plate to show it here."
+            : "Drop a video or image here, Browse for a file, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
         this.findEl.hidden = !plate || this.tab !== "pick";
         this.tabs.hidden = !result;

@@ -28,3 +28,23 @@ if folder_paths is not None:
 
     async def comfy_entrypoint() -> AlphaPrimeExtension:
         return AlphaPrimeExtension()
+
+# --- integrated Read: file browse routes for the plate picker ---
+if folder_paths is not None:
+    try:
+        from server import PromptServer
+        from aiohttp import web as _web
+
+        @PromptServer.instance.routes.get("/alphaprime/list")
+        async def _ap_list(request):
+            d = request.query.get("dir") or folder_paths.get_input_directory()
+            try:
+                names = sorted(os.listdir(d))
+            except OSError as e:
+                return _web.json_response({"error": str(e)}, status=400)
+            entries = [{"name": n, "dir": os.path.isdir(os.path.join(d, n)),
+                        "path": os.path.join(d, n)} for n in names]
+            return _web.json_response({"dir": d, "parent": os.path.dirname(d.rstrip("\\/")) or d,
+                                       "entries": entries})
+    except Exception as _e:
+        print(f"[AlphaPrime] browse route unavailable: {_e}")

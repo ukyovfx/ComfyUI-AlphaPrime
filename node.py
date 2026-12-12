@@ -222,7 +222,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
             enable_expand=True,
             is_output_node=True,
             inputs=[
-                io.Image.Input("images", tooltip=(
+                io.Image.Input("images", optional=True, tooltip=(
                     "The plate. Connect Load Video -> Get Video Components, Load Plate Sequence, or any crop/resize "
                     "chain. Then click 'Load plate' in the node. "
                     "Best quality at 1920x1088 (a 1920x1080 plate is padded to 1088 automatically): LTX alpha-gen is "
@@ -331,6 +331,10 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "Plain LTX alpha-gen: no picks, no SAM3. LTX mattes every main subject in the plate, and you "
                     "still get the chunked full shot, native 4K edges, edge colour and EXR with plate frame numbers. "
                     "The preview starts at the scrubber frame. Quality and overlap mode do not apply.")),
+                io.String.Input("plate_path", optional=True, default="", display_name="plate file / sequence",
+                                tooltip="Integrated Read: video file, sequence folder, or plate.####.exr pattern. Leave empty to use the images input."),
+                io.Int.Input("plate_first", optional=True, default=0, min=0, display_name="plate first frame (0=auto)"),
+                io.Int.Input("plate_last", optional=True, default=0, min=0, display_name="plate last frame (0=auto)"),
                 io.Combo.Input("proxy_scale", options=PROXY_SCALE, default=PROXY_SCALE[0], optional=True,
                                display_name="proxy size", tooltip=(
                     "Plates bigger than 1920x1088 run on a proxy. auto: shrink the proxy when the picked "
@@ -369,7 +373,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 sam3_threshold, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
-                clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0]):
+                clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3]
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
@@ -381,7 +385,15 @@ class AlphaPrimeGenerator(io.ComfyNode):
         comp_wired = any(v == [me, 1] or v == (me, 1)
                          for nid in dp.all_node_ids() for v in (dp.get_node(nid).get("inputs") or {}).values())
         # Sub-nodes link straight to whatever feeds our `images` input (no copy of the batch).
-        src = cls.hidden.dynprompt.get_node(cls.hidden.unique_id)["inputs"]["images"]
+        _inp = cls.hidden.dynprompt.get_node(cls.hidden.unique_id)["inputs"]
+        src = _inp.get("images")
+        if src is None:
+            if not (plate_path or "").strip():
+                raise ValueError("AlphaPrime: set 'plate file / sequence' or connect the images input")
+            from .internal import PlateInput as _PI
+            images = _PI.execute(plate_path, plate_first, plate_last).args[0]
+            n_video, H, W = images.shape[:3]
+            src = None  # replaced by PlateInput sub-node below
         if p.get("plate") and p["plate"] != plate_fingerprint(images):
             print("[AlphaPrime] warning: the plate changed since the subject was picked; picks may be off")
         everyone = bool(skip_sam3)
@@ -415,7 +427,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 box = (p.get("target") or {}).get("box")
                 pscale = E.auto_proxy_scale(box[2], box[3], pw, ph) if box else 1.0
             else:
-                pscale = float(proxy_scale)
+                pscale = float(str(proxy_scale).split()[0])
             if pscale < 1.0:
                 print(f"[AlphaPrime] proxy scale {pscale:.2f} ({pw}x{ph} -> "
                       f"{E.proxy_size(W, H, scale=pscale)[0]}x{E.proxy_size(W, H, scale=pscale)[1]})")
@@ -428,6 +440,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
                       chunk_passes=passes)
 
         g = GraphBuilder()
+        if src is None:
+            src = g.node("AlphaPrime_PlateInput", path=plate_path, first=plate_first, last=plate_last).out(0)
         native_src = None
         if E.needs_proxy(W, H):  # v14: bigger than LTX's 1920x1088: matte a proxy, native tiles refine the edges
             NW, NH = W, H

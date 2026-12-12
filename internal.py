@@ -134,8 +134,36 @@ class PlateProxy(io.ComfyNode):
             pbar.update(1)
         info = {"frames": int(n), "width": int(w), "height": int(h), "fingerprint": fp, "subfolder": sub.replace("\\", "/"),
                 "first_frame": int(first_frame)}
-        return io.NodeOutput(ui={"comfy_pro_alpha_plate": [info]})
+        return io.NodeOutput(ui={"alphaprime_plate": [info]})
 
+
+class PlateInput(io.ComfyNode):
+    """Integrated plate loader (Read node): sequence pattern/folder or video file -> IMAGE."""
+    @classmethod
+    def define_schema(cls):
+        return _schema("AlphaPrime_PlateInput",
+                       [io.String.Input("path", default=""), io.Int.Input("first", default=0), io.Int.Input("last", default=0)],
+                       [io.Image.Output("images")])
+    @classmethod
+    def execute(cls, path, first, last):
+        path = (path or "").strip().strip('"')
+        if not path: raise ValueError("AlphaPrime: set plate path or connect images")
+        if path.lower().endswith((".mp4",".mov",".mkv",".webm",".avi",".m4v")) and os.path.isfile(path):
+            import av
+            frames=[]
+            with av.open(path) as c:
+                for i,f in enumerate(c.decode(video=0)):
+                    if first and i+1<first: continue
+                    if last and i+1>last: break
+                    frames.append(f.to_ndarray(format="rgb24"))
+            arr=np.stack(frames)
+        else:
+            files=V.seq_files(path)
+            if first or last:
+                files=[f for f in files if (not first or V._frame_number(os.path.basename(f))>=first) and (not last or V._frame_number(os.path.basename(f))<=last)]
+            arr=np.stack([np.clip(V.read_image(f),0,1) for f in files])
+            return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)))
+        return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)/255.0))
 
 class TrackMasks(io.ComfyNode):
     """SAM3Propagate output (dict frame -> [obj,H,W]) -> MASK [count,H,W] for the processed range.
@@ -1031,6 +1059,6 @@ class PartReport(io.ComfyNode):
                                                           "mask": {"filename": name, "subfolder": sub, "type": "temp"}}]})
 
 
-NODES = [Plate, LoadVideo, Frame, PlateProxy, TrackMasks, MaskMax, EmptyPrompt, Refine, LtxSelection, Isolate, Depth, FreeVram, ChunkPad, AttnChunk,
+NODES = [PlateInput, Plate, LoadVideo, Frame, PlateProxy, TrackMasks, MaskMax, EmptyPrompt, Refine, LtxSelection, Isolate, Depth, FreeVram, ChunkPad, AttnChunk,
          DecodeAlpha, Stitch, Proxy, NativeIsolate, TileGuide, DecodeStitch, DecodeStitchRGB, TileMerge, NativeEdges, Final, EdgeColour,
          DetectReport, PartReport]
