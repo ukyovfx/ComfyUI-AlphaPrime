@@ -694,8 +694,12 @@ class Picker {
     }
 
     toggleAdvanced() {
-        const show = !!this.w[ADVANCED[0]].sm_hidden;
+        const show = !!this.w[ADVANCED[0]]?.sm_hidden;
         ADVANCED.forEach((n) => (show ? showWidget : hideWidget)(this.w[n]));
+        if (!show) {  // collapse: shrink back instead of leaving a tall empty node
+            const min = this.node.computeSize();
+            this.node.setSize([this.node.size[0], min[1]]);
+        }
         this.advBtn.label.textContent = show ? "Hide advanced" : "Advanced";
         this.syncQuality();
     }
