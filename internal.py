@@ -158,11 +158,11 @@ class PlateInput(io.ComfyNode):
                     frames.append(f.to_ndarray(format="rgb24"))
             arr=np.stack(frames)
         else:
-            files=V.seq_files(path)
+            files=V.seq_files(path)  # ((frame_number, path), ...)
             if first or last:
-                files=[f for f in files if (not first or V._frame_number(os.path.basename(f))>=first) and (not last or V._frame_number(os.path.basename(f))<=last)]
-            arr=np.stack([np.clip(V.read_image(f),0,1) for f in files])
-            return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)))
+                files=[f for f in files if (not first or (f[0] or 0)>=first) and (not last or (f[0] or 0)<=last)]
+            arr=np.stack([V.read_image(f[1]) for f in files])  # uint8 RGB
+            return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)/255.0))
         return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)/255.0))
 
 class TrackMasks(io.ComfyNode):
