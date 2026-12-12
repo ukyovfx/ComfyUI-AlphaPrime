@@ -368,9 +368,9 @@ class AlphaPrimeGenerator(io.ComfyNode):
         return True
 
     @classmethod
-    def execute(cls, images=None, fps=24.0, first_frame, quality, render, picks, filename_prefix, format, ltx_model, alpha_lora, text_encoder,
-                video_vae, audio_vae, vitmatte, chunk, overlap, seed, erode, dilate, near_px, stabilize_radius,
-                sam3_threshold, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
+    def execute(cls, images=None, fps=24.0, first_frame=1, quality=QUALITY[0], render=RENDER[0], picks="{}", filename_prefix="alphaprime/shot", format="png16", ltx_model=None, alpha_lora=None, text_encoder=BUILTIN,
+                video_vae=None, audio_vae=None, vitmatte="auto-download", chunk=49, overlap=9, seed=42, erode=10, dilate=15, near_px=15, stabilize_radius=2,
+                sam3_threshold=0.3, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0):
