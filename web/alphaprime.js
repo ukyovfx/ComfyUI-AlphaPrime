@@ -506,15 +506,6 @@ class Picker {
         // widget.width; the canvas then sizes our panel to that (~265 px) instead of the node. Always use node width.
         Object.defineProperty(this.widget, "width", { configurable: true, get: () => undefined, set: () => {} });
 
-        // Integrated Read layout: plate first, then the few render choices, panel last.
-        const ORDER = ["plate_path", "plate_first", "plate_last", "fps", "first_frame", "quality",
-                       "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale"];
-        this.node.widgets.sort((a, b) => {
-            const ia = ORDER.indexOf(a.name), ib = ORDER.indexOf(b.name);
-            if (a.name === "pro_alpha_ui") return 1;
-            if (b.name === "pro_alpha_ui") return -1;
-            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-        });
         HIDDEN.forEach((n) => hideWidget(this.w[n]));
         ADVANCED.forEach((n) => hideWidget(this.w[n]));
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
