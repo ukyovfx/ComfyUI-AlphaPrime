@@ -899,12 +899,21 @@ class Picker {
             if (!this.info) return;
             const prompt = this.promptText();
             this.promptBox.value = prompt;
-            const subjects = await this.detectOn(this.frame, prompt);
+            // Multi-frame detect: start / current / end, merged, so people entering later are found too.
+            const total = this.info.frames || 1;
+            const frames = [...new Set([0, this.frame, total - 1])];
+            this.frameSubjects = {};
+            let subjects = [];
+            for (const fr of frames) {
+                const found = await this.detectOn(fr, prompt);
+                this.frameSubjects[fr] = found;
+                if (fr === this.frame) subjects = found;
+            }
             if (!subjects.length) {
                 if (!quiet) alert(`${TITLE}: no "${prompt}" found on this frame. Try another word or frame.`);
                 return;
             }
-            this.frameSubjects = { [this.frame]: subjects };
+            // frameSubjects filled above (multi-frame)
             this.picks = { cuts: this.picks.cuts, adds: this.picks.adds, others: [], view: this.info, prompt,
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
             this.subjects = subjects;
