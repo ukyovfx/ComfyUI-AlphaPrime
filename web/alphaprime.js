@@ -453,7 +453,7 @@ class Picker {
         this.promptBox.addEventListener("change", () => { this.picks.prompt = this.promptText(); this.writePicks(); });
         this.detectBtn = btn("", "find", "Find");
         this.detectBtn.title = "Detect every match on this frame, then click the one you want";
-        this.detectBtn.onclick = () => this.detect();
+        this.detectBtn.onclick = (e) => this.detect(false, e.shiftKey);  // Shift+Find = multi-frame
         this.findEl = el("div", "sm-find sm-ov-tr");
         this.findEl.append(this.promptBox, this.detectBtn);
 
@@ -890,7 +890,7 @@ class Picker {
     }
 
     /** quiet: auto-detect on a click (no alert when nothing is found). */
-    async detect(quiet = false) {
+    async detect(quiet = false, multi = false) {
         if (noSam3()) { alert(`${TITLE}: ${SAM3_MISSING}`); return; }
         this.detectBtn.disabled = true;
         this.detectBtn.label.textContent = "Finding…";
@@ -901,7 +901,7 @@ class Picker {
             this.promptBox.value = prompt;
             // Multi-frame detect: start / current / end, merged, so people entering later are found too.
             const total = this.info.frames || 1;
-            const frames = [...new Set([0, this.frame, total - 1])];
+            const frames = multi ? [...new Set([0, this.frame, total - 1])] : [this.frame];
             this.frameSubjects = {};
             let subjects = [];
             for (const fr of frames) {
