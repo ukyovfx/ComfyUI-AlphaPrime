@@ -1130,9 +1130,23 @@ class Picker {
                 const isT = this.picks.target?.id === p.id;
                 const color = isT ? TARGET : COLORS[p.id % COLORS.length];
                 if (p.overlay) {
-                    g.globalAlpha = isT ? 0.55 : 0.28;
-                    g.drawImage(isT ? tintCache(p, TARGET) : p.overlay.canvas, r.x, r.y, r.w, r.h);
-                    g.globalAlpha = 1;
+                    if (isT) {
+                        // Checkerboard inside the selected mask so the matte area reads instantly.
+                        const chk = document.createElement("canvas"); chk.width = chk.height = 16;
+                        const cg = chk.getContext("2d");
+                        cg.fillStyle = "#f5f5f5"; cg.fillRect(0, 0, 16, 16);
+                        cg.fillStyle = "#8a8a8a"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
+                        const tmp = document.createElement("canvas"); tmp.width = r.w; tmp.height = r.h;
+                        const tg = tmp.getContext("2d");
+                        tg.fillStyle = tg.createPattern(chk, "repeat"); tg.fillRect(0, 0, r.w, r.h);
+                        tg.globalCompositeOperation = "destination-in";
+                        tg.drawImage(p.overlay.canvas, 0, 0, r.w, r.h);
+                        g.globalAlpha = 0.85; g.drawImage(tmp, r.x, r.y); g.globalAlpha = 1;
+                    } else {
+                        g.globalAlpha = 0.35;
+                        g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
+                        g.globalAlpha = 1;
+                    }
                 }
                 const [cx, cy, w, h] = p.box;
                 const bx = r.x + (cx - w / 2) * r.w, by = r.y + (cy - h / 2) * r.h;
