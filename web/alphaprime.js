@@ -743,6 +743,12 @@ class Picker {
         if (p.others.length) kids.push(chip(COLORS[0], `excluded ${p.others.length}`));
         if (p.cuts.length) kids.push(chip(CUT, `cuts ${p.cuts.length}`));
         if (p.adds.length) kids.push(chip(ADD, `adds ${p.adds.length}`));
+        if (this.info?.frames) {  // rough render estimate from measured 5080 runs
+            const q = String(this.w.quality?.value || "");
+            const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
+            const mins = Math.max(1, Math.round(this.info.frames * per / 60));
+            kids.push(chip(BRAND.muted, `est. ~${mins} min (${this.info.frames} frames)`));
+        }
         this.status.replaceChildren(...kids);
         this.updateFileChip();
         this.syncUI();
