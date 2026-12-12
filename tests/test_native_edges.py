@@ -208,3 +208,16 @@ def test_merge_keeps_strands_next_to_subject():
     tiles[180:181, 156:172] = 0.3  # a strand reaching 16 px past the base's edge
     out = E.merge_native(base, tiles, np.ones_like(base), 2.0)
     assert out[180, 165] > 0.2
+
+
+def test_proxy_size_scale_shrinks():
+    assert E.proxy_size(4096, 1536, scale=0.75) == (1440, 540)
+    assert E.proxy_size(4096, 1536, scale=0.5) == (960, 360)
+
+
+def test_auto_proxy_scale_anchor():
+    # measured operating point: box 0.3x0.9 on 1920x720 proxy -> ~0.75
+    assert abs(E.auto_proxy_scale(0.3, 0.9, 1920, 720) - 0.78) < 0.01
+    assert E.auto_proxy_scale(0.9, 0.9, 1920, 1080) == 0.5  # floor
+    assert E.auto_proxy_scale(0.05, 0.1, 1920, 720) == 1.0
+    assert E.auto_proxy_scale(None, None, 1920, 720) == 1.0

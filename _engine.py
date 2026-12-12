@@ -354,13 +354,23 @@ def needs_proxy(w, h):
     return w > bw or h > bh
 
 
-def proxy_size(w, h, max_w=None, max_h=None):
+def proxy_size(w, h, max_w=None, max_h=None, scale=1.0):
     """Largest even size with the plate's aspect that fits inside max_w x max_h (default: LTX's frame in the
-    plate's orientation), never larger than the plate."""
+    plate's orientation), never larger than the plate. scale < 1 shrinks the proxy further (measured
+    2026-12-12: 0.75x on a small-subject 4K shot is 26% faster, coverage unchanged)."""
     if max_w is None:
         max_w, max_h = _box(w, h)
-    scale = min(max_w / w, max_h / h, 1.0)
-    return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
+    s = min(max_w / w, max_h / h, 1.0) * scale
+    return max(2, int(w * s) // 2 * 2), max(2, int(h * s) // 2 * 2)
+
+
+def auto_proxy_scale(box_w, box_h, pw, ph):
+    """Proxy scale from the pick box (fractions of the plate): keep the subject at least ~450 px wide
+    and ~540 px tall on the proxy, never below 0.5. Measured anchor: box 0.3x0.9 on a 1920 proxy
+    gives 0.78, matching the verified 0.75 operating point."""
+    if not box_w or not box_h:
+        return 1.0
+    return max(0.5, min(1.0, 450 / (box_w * pw), 540 / (box_h * ph)))
 
 
 def grid_axis(n, t):

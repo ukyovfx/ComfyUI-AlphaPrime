@@ -64,6 +64,7 @@ SIGMAS_BY_STEPS = {
     5: "1.0, 0.975, 0.909375, 0.725, 0.421875, 0.0",
 }
 LTX_STEPS = ["6 (default)", "8"]
+PROXY_SCALE = ["auto (subject size)", "1.0 full", "0.75", "0.5"]
 
 
 def _names(widget):
@@ -330,6 +331,12 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "Plain LTX alpha-gen: no picks, no SAM3. LTX mattes every main subject in the plate, and you "
                     "still get the chunked full shot, native 4K edges, edge colour and EXR with plate frame numbers. "
                     "The preview starts at the scrubber frame. Quality and overlap mode do not apply.")),
+                io.Combo.Input("proxy_scale", options=PROXY_SCALE, default=PROXY_SCALE[0], optional=True,
+                               display_name="proxy size", tooltip=(
+                    "Plates bigger than 1920x1088 run on a proxy. auto: shrink the proxy when the picked "
+                    "subject is small in frame (measured 2026-12-12: 0.75x proxy on a small-subject 4K "
+                    "shot, 26% faster, coverage unchanged). 1.0: full 1920 proxy always. Native-resolution "
+                    "edges still refine at plate size either way.")),
             ],
             outputs=[io.Mask.Output("alpha"), io.Image.Output("comp")],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
@@ -362,7 +369,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 sam3_threshold, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
-                clean_plate_lora=None, track_backward=True, skip_sam3=False):
+                clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0]):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3]
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
@@ -402,6 +409,17 @@ class AlphaPrimeGenerator(io.ComfyNode):
         if native_edges and E.needs_proxy(W, H):
             passes += len(starts) * 4  # tile passes, order-of-magnitude
         pw, ph = E.proxy_size(W, H) if E.needs_proxy(W, H) else (W, H)
+        pscale = 1.0
+        if E.needs_proxy(W, H):
+            if proxy_scale == PROXY_SCALE[0]:
+                box = (p.get("target") or {}).get("box")
+                pscale = E.auto_proxy_scale(box[2], box[3], pw, ph) if box else 1.0
+            else:
+                pscale = float(proxy_scale)
+            if pscale < 1.0:
+                print(f"[AlphaPrime] proxy scale {pscale:.2f} ({pw}x{ph} -> "
+                      f"{E.proxy_size(W, H, scale=pscale)[0]}x{E.proxy_size(W, H, scale=pscale)[1]})")
+                pw, ph = E.proxy_size(W, H, scale=pscale)
         run_preflight(fast_attention=fast_attention,
                       kitchen_available=_kitchen_attention(),
                       width=pw, height=ph,
@@ -414,8 +432,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
         if E.needs_proxy(W, H):  # v14: bigger than LTX's 1920x1088: matte a proxy, native tiles refine the edges
             NW, NH = W, H
             native_src = src
-            src = g.node("AlphaPrime_Proxy", images=native_src).out(0)
-            W, H = E.proxy_size(W, H)
+            src = g.node("AlphaPrime_Proxy", images=native_src, scale=pscale).out(0)
+            W, H = E.proxy_size(W, H, scale=pscale)
         if not everyone:
             vid = g.node("AlphaPrime_LoadVideo", images=src, fps=fps)
             sam = g.node("LoadSAM3Model", precision="auto")

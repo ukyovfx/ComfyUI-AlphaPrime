@@ -490,14 +490,16 @@ class Proxy(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return _schema("AlphaPrime_Proxy", [io.Image.Input("images")], [io.Image.Output("proxy")])
+        return _schema("AlphaPrime_Proxy", [io.Image.Input("images"),
+                                        io.Float.Input("scale", optional=True, default=1.0, min=0.25, max=1.0)],
+                       [io.Image.Output("proxy")])
 
     @classmethod
-    def execute(cls, images):
+    def execute(cls, images, scale=1.0):
         import cv2
 
         n, h, w = images.shape[:3]
-        pw, ph = E.proxy_size(w, h)
+        pw, ph = E.proxy_size(w, h, scale=scale)
         out = torch.empty((n, ph, pw, images.shape[3]), dtype=torch.float32)
         for i in range(0, n, 16):  # in slices: no full float32 copy of the native batch
             for j, fr in enumerate(images[i:i + 16].float().clamp(0, 1).cpu().numpy()):
