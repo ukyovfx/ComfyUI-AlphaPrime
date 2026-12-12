@@ -221,3 +221,16 @@ def test_auto_proxy_scale_anchor():
     assert E.auto_proxy_scale(0.9, 0.9, 1920, 1080) == 0.5  # floor
     assert E.auto_proxy_scale(0.05, 0.1, 1920, 720) == 1.0
     assert E.auto_proxy_scale(None, None, 1920, 720) == 1.0
+
+
+def test_roi_tiles_shrinks_to_band():
+    import numpy as np
+    sel = np.zeros((2, 720, 1920), np.float32)
+    sel[:, 300:400, 900:1000] = 0.5  # band block
+    sel[:, 320:380, 920:980] = 1.0
+    grid = E.tile_grid(4096, 1536)
+    used = E.select_tiles(sel, grid, (4096, 1536))
+    roi = E.roi_tiles(sel, grid, used, (4096, 1536))
+    for i in used:
+        assert roi[i][2] <= grid[i][2] and roi[i][3] <= grid[i][3]
+    assert sum(roi[i][2] * roi[i][3] for i in used) < sum(grid[i][2] * grid[i][3] for i in used)

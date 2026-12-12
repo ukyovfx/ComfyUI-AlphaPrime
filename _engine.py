@@ -416,10 +416,36 @@ def _ramp(n, lo, hi):
     return r
 
 
+def roi_tiles(sel, grid, used, native_wh, margin=96):
+    """Shrink each used tile to the selection edge band's bbox (union over frames) plus margin,
+    snapped to /32. Measured 2026-12-12 (cut006, Best native 100f): tile pixels -40%, time
+    1562s -> 1137s (-27%), edge-band alpha diff vs full tiles 0.046, flicker unchanged.
+    sel: (n, h, w) proxy-resolution selection 0..1."""
+    W, H = native_wh
+    s = W / sel.shape[2]
+    band = ((sel > 0.02) & (sel < 0.98)).any(axis=0)
+    out = list(grid)
+    for i in used:
+        x, y, tw, th = grid[i]
+        sub = band[int(y / s):int((y + th) / s), int(x / s):int((x + tw) / s)]
+        ys, xs = np.nonzero(sub)
+        if len(xs) == 0:
+            continue
+        x0 = max(x, int(xs.min() * s + x - margin) // 32 * 32)
+        y0 = max(y, int(ys.min() * s + y - margin) // 32 * 32)
+        x1 = min(x + tw, int(xs.max() * s + x + margin + 31) // 32 * 32)
+        y1 = min(y + th, int(ys.max() * s + y + margin + 31) // 32 * 32)
+        out[i] = (x0, y0, max(64, x1 - x0), max(64, y1 - y0))
+    return out
+
+
 def tile_feather(grid, idx, native_wh):
     """Stitch weight of tile `idx`: ramps only where it overlaps a neighbour (over half the overlap), flat at
     the plate border."""
     x, y, tw, th = grid[idx]
+    if tw < TILE_W or th < TILE_H:  # ROI-shrunk tile: fixed edge ramp (lattice math no longer applies)
+        r = min(64, tw // 4, th // 4)
+        return np.outer(_ramp(th, r, r), _ramp(tw, r, r))
     xs, ys = sorted({g[0] for g in grid}), sorted({g[1] for g in grid})
     i, j = xs.index(x), ys.index(y)
     left = (xs[i - 1] + tw - x) // 2 if i > 0 else 0

@@ -694,7 +694,8 @@ class NativeEdges(io.ComfyNode):
         sel = _h(selection)
         grid = E.tile_grid(W, H)
         used = E.select_tiles(sel, grid, (W, H))
-        print(f"[AlphaPrime] native edges: {len(used)} of {len(grid)} tiles at {W}x{H}")
+        grid = E.roi_tiles(sel, grid, used, (W, H))
+        print(f"[AlphaPrime] native edges: {len(used)} of {len(grid)} tiles at {W}x{H} (ROI-cropped)")
         if not used:  # SAM3 lost the subject in the whole range: Final keeps the scaled-up proxy alpha
             z = torch.zeros((0, 1, 1), dtype=torch.float16)
             return io.NodeOutput(z, z, 0)
