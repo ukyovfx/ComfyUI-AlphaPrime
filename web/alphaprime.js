@@ -641,7 +641,17 @@ class Picker {
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
         input.onchange = async () => {
             const f = input.files?.[0]; if (!f) return;
-            if (f.path && this.w.plate_path) { this.w.plate_path.value = f.path; return this.loadPlate(); }
+            if (f.path && this.w.plate_path) {
+                // First frame of a sequence -> #### pattern + detected range.
+                try {
+                    const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(f.path)}`)).json();
+                    this.w.plate_path.value = info.path;
+                    if (this.w.plate_first) this.w.plate_first.value = info.first;
+                    if (this.w.plate_last) this.w.plate_last.value = info.last;
+                    if (this.w.first_frame) this.w.first_frame.value = info.first || 1;
+                } catch { this.w.plate_path.value = f.path; }
+                return this.loadPlate();
+            }
             const fd = new FormData(); fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
