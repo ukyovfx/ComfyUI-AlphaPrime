@@ -112,6 +112,11 @@ therefore mostly about identity keeping and footprint (checkpoint
   half. Native-resolution edges off is 2–3x faster above 1080p, at the cost
   of upscaled edges.
 - int8 attention: 5.09 → 3.25 s/step (upstream measurement).
+- 100-frame full shot, 4096x1536 plate, small subject, RTX 5080 (this fork,
+  2026-12-12): Fast 251 s; with `proxy size: auto` (0.75x proxy) **186 s
+  (-26%)**, coverage unchanged (9.54% vs 9.55%), flicker unchanged.
+  Best + native edges 1562 s; with ROI-cropped tiles **1137 s (-27%)**,
+  edge-band alpha difference 0.046 vs full tiles.
 
 Numbers from different machines are not comparable. `bench/` contains the
 harness used for this fork's figures.
