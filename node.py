@@ -331,10 +331,10 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "Plain LTX alpha-gen: no picks, no SAM3. LTX mattes every main subject in the plate, and you "
                     "still get the chunked full shot, native 4K edges, edge colour and EXR with plate frame numbers. "
                     "The preview starts at the scrubber frame. Quality and overlap mode do not apply.")),
-                io.String.Input("plate_path", optional=True, default="", display_name="plate file / sequence",
+                io.String.Input("plate_path", default="", display_name="plate file / sequence",
                                 tooltip="Integrated Read: video file, sequence folder, or plate.####.exr pattern. Leave empty to use the images input."),
-                io.Int.Input("plate_first", optional=True, default=0, min=0, display_name="plate first frame (0=auto)"),
-                io.Int.Input("plate_last", optional=True, default=0, min=0, display_name="plate last frame (0=auto)"),
+                io.Int.Input("plate_first", default=0, min=0, display_name="plate first frame (0=auto)"),
+                io.Int.Input("plate_last", default=0, min=0, display_name="plate last frame (0=auto)"),
                 io.Combo.Input("proxy_scale", options=PROXY_SCALE, default=PROXY_SCALE[0], optional=True,
                                display_name="proxy size", tooltip=(
                     "Plates bigger than 1920x1088 run on a proxy. auto: shrink the proxy when the picked "
