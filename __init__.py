@@ -38,24 +38,76 @@ if folder_paths is not None:
     except Exception as _e:
         print(f"[AlphaPrime] browse route unavailable: {_e}")
     try:
+        @PromptServer.instance.routes.post("/alphaprime/browse")
+        async def _ap_browse(request):
+            # Native OS file dialog on the ComfyUI machine (local desktop use): returns the real
+            # path, so picking ONE frame of a sequence can auto-expand to the #### pattern via
+            # seqinfo. A browser file input never reveals the path, which forced the old
+            # "type the pattern yourself" warning. Unavailable (headless/remote) -> 501, and the
+            # JS falls back to uploading the picked file(s).
+            import asyncio as _aio
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            initial = body.get("initial_dir") or ""
+            if not os.path.isdir(initial):
+                initial = ""
+
+            def _dialog():
+                import tkinter as _tk
+                from tkinter import filedialog as _fd
+                root = _tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                try:
+                    return _fd.askopenfilename(
+                        title="Select plate (video, image, or one frame of a sequence)",
+                        initialdir=initial or None,
+                        filetypes=[("Plate", "*.mp4 *.mov *.mkv *.png *.jpg *.jpeg *.exr *.tif *.tiff *.webp"),
+                                   ("All files", "*.*")])
+                finally:
+                    root.destroy()
+
+            try:
+                path = await _aio.get_event_loop().run_in_executor(None, _dialog)
+            except Exception as _e:
+                return _web.json_response({"error": f"native dialog unavailable: {_e}"}, status=501)
+            if not path:
+                return _web.json_response({"cancelled": True})
+            return _web.json_response({"path": path})
+    except Exception as _e:
+        print(f"[AlphaPrime] browse route unavailable: {_e}")
+    try:
         @PromptServer.instance.routes.post("/alphaprime/upload")
         async def _ap_upload(request):
+            # One or many files (fallback when the native dialog is unavailable). Files keep
+            # their names inside one hashed subfolder, so a multi-selected sequence still
+            # patternizes to #### via seqinfo scanning that folder.
             reader = await request.multipart()
-            field = await reader.next()
-            if field is None or not getattr(field, "filename", None):
-                return _web.json_response({"error": "no file in the upload"}, status=400)
-            name = os.path.basename(field.filename.replace("\\", "/"))
-            dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime")
-            os.makedirs(dest_dir, exist_ok=True)
             import hashlib as _hl, time as _t
-            dest = os.path.join(dest_dir, _hl.sha1(f"{name}{_t.time()}".encode()).hexdigest()[:8] + "_" + name)
-            with open(dest, "wb") as f:
-                while True:
-                    chunk = await field.read_chunk()
-                    if not chunk:
-                        break
-                    f.write(chunk)
-            return _web.json_response({"path": dest})
+            dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime",
+                                    _hl.sha1(str(_t.time()).encode()).hexdigest()[:8])
+            paths = []
+            while True:
+                field = await reader.next()
+                if field is None:
+                    break
+                if not getattr(field, "filename", None):
+                    continue
+                name = os.path.basename(field.filename.replace("\\", "/"))
+                os.makedirs(dest_dir, exist_ok=True)
+                dest = os.path.join(dest_dir, name)
+                with open(dest, "wb") as f:
+                    while True:
+                        chunk = await field.read_chunk()
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                paths.append(dest)
+            if not paths:
+                return _web.json_response({"error": "no file in the upload"}, status=400)
+            return _web.json_response({"path": paths[0], "paths": paths})
     except Exception as _e:
         print(f"[AlphaPrime] upload route unavailable: {_e}")
     try:

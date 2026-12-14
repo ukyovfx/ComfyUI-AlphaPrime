@@ -764,24 +764,36 @@ class Picker {
         return this.loadPlate();
     }
 
-    browsePlate() {
-        // Native OS file dialog (Explorer/Finder) via a file input; the file is uploaded to the
-        // ComfyUI input folder and plate_path points at the uploaded copy.
-        const input = el("input"); input.type = "file";
+    async browsePlate() {
+        // Native OS dialog on the ComfyUI machine first: it returns the real path, so picking
+        // ONE frame of a sequence auto-expands to the #### pattern (setPlatePath -> seqinfo).
+        // Only when that is unavailable (headless/remote server) fall back to a browser file
+        // input + upload; multi-selecting the sequence frames patternizes the same way.
+        try {
+            const cur = this.w.plate_path?.value || "";
+            const dir = cur.replace(/[#][^\\/]*$/, "").replace(/[\\/][^\\/]*$/, "");
+            const res = await api.fetchApi("/alphaprime/browse", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ initial_dir: dir }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data.cancelled) return;
+            if (res.ok && data.path) return this.setPlatePath(data.path);
+            if (res.status !== 501 && res.status !== 404) throw new Error(data.error || `browse failed (${res.status})`);
+        } catch (e) {
+            if (!/failed to fetch|network/i.test(e.message)) { alert("Browse failed: " + e.message); return; }
+        }
+        const input = el("input"); input.type = "file"; input.multiple = true;
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
         input.onchange = async () => {
-            const f = input.files?.[0]; if (!f) return;
-            if (f.path && this.w.plate_path) return this.setPlatePath(f.path);
-            if (/\.(png|jpe?g|exr|tiff?|webp)$/i.test(f.name) && /\d+\.[^.]+$/.test(f.name) && !confirm("This looks like one frame of a sequence.\nBrowse uploads a single file only.\nFor a sequence, cancel and type the #### pattern in the plate field.\n\nContinue with 1 frame?")) return;
-            const fd = new FormData(); fd.append("file", f);
+            const files = [...(input.files || [])]; if (!files.length) return;
+            if (files[0].path) return this.setPlatePath(files[0].path);
+            const fd = new FormData();
+            for (const f of files) fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
                 if (!data.path) throw new Error(data.error || "the server returned no path");
-                if (this.w.plate_path) {
-                    this.w.plate_path.value = data.path;
-                    for (const [n, v] of [["plate_first", 0], ["plate_last", 0], ["first_frame", 1]]) if (this.w[n]) this.w[n].value = v;
-                }
-                this.loadPlate();
+                this.setPlatePath(data.path);
             } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
         };
         input.click();
