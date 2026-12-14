@@ -555,9 +555,10 @@ class Picker {
         }
         this.transport = el("div", "sm-span-btns sm-transport");
         this.playBtns = {};
-        // Transport: |◀ reverse play (one arrow) + ▶/⏸ play-pause toggle + ▶| last frame.
+        // Transport: |◀ first frame + ◀ reverse play (one arrow, no bar) + ▶/⏸ play-pause toggle + ▶| last frame.
         for (const [key, t, title, fn] of [
-            [-1, "|\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
+            ["start", "|\u25C0", "First frame", () => { this.stopPlay(); if (this.info) this.seek(0); }],
+            [-1, "\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
             [1, "\u25B6", "Play (L / Space)", () => this.playDir === 1 && this.playTimer ? this.stopPlay() : this.play(1)],
             ["end", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.info.frames - 1); }],
         ]) {
