@@ -797,11 +797,12 @@ class Picker {
                 this.loadedSrc = this.plateSrc();
                 this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
                 this.picks.view = info;
-                if (changed && this.picks.target) {
-                    this.picks.stale = true;  // plate changed (crop/resize/new clip) after picking
-                } else if (changed) {
+                if (changed) {
+                    // New plate: old picks/detections/layers belong to the previous clip — clear them all.
                     this.picks = { cuts: [], adds: [], others: [], view: info };
                     this.subjects = []; this.parts = {}; this.frameSubjects = {};
+                    this.result = null; this.frame = 0;
+                    if (this.promptBox) this.promptBox.value = "";
                 }
                 this.writePicks();
                 this.slider.max = info.frames - 1;
