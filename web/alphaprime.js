@@ -92,7 +92,7 @@ const css = `
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:flex;gap:8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{flex:1;accent-color:${BRAND.purple}}
+.sm-markers{position:relative;height:6px}.sm-markers i{position:absolute;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-scrub{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sm-markers{flex-basis:100%}.sm-scrub{font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{flex:1;accent-color:${BRAND.purple}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -455,7 +455,8 @@ class Picker {
         this.slider.type = "range"; this.slider.min = 0; this.slider.value = 0;
         this.slider.oninput = () => this.seek(+this.slider.value);
         this.frameLabel = el("span", null, "frame 1");
-        this.scrub.append(this.slider, this.frameLabel);
+        this.markers = el("div", "sm-markers");
+        this.scrub.append(this.slider, this.markers, this.frameLabel);
 
         this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
@@ -822,6 +823,12 @@ class Picker {
         if (!this.info) return this.render();
         this.frame = Math.max(0, Math.min(f, this.info.frames - 1));
         this.slider.value = this.frame;
+        if (this.markers && this.info) {
+            const total = Math.max(1, this.info.frames - 1);
+            this.markers.replaceChildren(...[...(this.picks.cuts||[]), ...(this.picks.adds||[])].map((c) => {
+                const d = el("i"); d.style.left = `${(c.frame / total) * 100}%`; return d;
+            }));
+        }
         this.frameLabel.textContent = `frame ${this.num(this.frame)}  (${this.frame + 1} / ${this.info.frames})`;
         if (this.tab === "pick") {
             const want = this.frame;
