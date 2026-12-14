@@ -1159,7 +1159,11 @@ class DetectReport(io.ComfyNode):
         os.makedirs(os.path.join(tmp, sub), exist_ok=True)
         subjects = []
         h, w = m.shape[1:]
-        for i, mk in enumerate(m):
+        # Cap at the 12 largest: a broad word ("glass" on a shoji screen) otherwise writes 50+ mask PNGs
+        # and floods the picker. SAM3 masks carry no confidence here, so area is the ranking.
+        order = sorted(range(len(m)), key=lambda i: float((m[i] > 0.5).mean()), reverse=True)[:12]
+        for i in sorted(order):
+            mk = m[i]
             ys, xs = np.where(mk > 0.5)
             if len(ys) < 50:
                 continue

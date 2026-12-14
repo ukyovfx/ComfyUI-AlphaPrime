@@ -1,8 +1,12 @@
 /**
  * AlphaPrime: picker + result viewer + About panel.
  *
+ * Three screens, one viewer: 1 Plate (load/drop the plate), 2 Subject (pick/cut/add), 3 Render (preset, output).
+ * The viewer is the panel: it flexes to fill the node, the plate letterboxes inside it, and everything else is
+ * one header row, one state line, a scrubber and a mode-dependent action row.
+ *
  * Picker: scrub the plate, type what to find ("person", "dog, bike"...), Find (SAM3 text detection on this
- * frame), click a subject = target (other detections near it are excluded automatically),
+ * frame, capped at MAX_DETECTIONS matches), click a subject = target (other detections near it are excluded automatically),
  * Alt-click = cut a part (someone else's hand),
  * Shift-click = add a part (own hand SAM3 missed), Ctrl-click = remove the nearest cut/add.
  * Viewer: after a run, wipe between plate and matte comp, scrub, QC badge.
@@ -23,22 +27,23 @@ const HIDDEN = ["picks", "render"];
 const V13_ADVANCED = ["attn_grow", "attn_blur", "attn_strength", "occluder_reach", "limb_cap", "front_smoothing"];
 // Comfy Compositing brand (comfycompositing.com), adapted to ComfyUI's dark canvas.
 const BRAND = {
-    navy: "#0a0a0a", navy2: "#141414", navy3: "#1f1f1f", line: "#3a3a3a", text: "#f5f5f5", muted: "#a3a3a3",
+    navy: "#0a0a0a", navy2: "#141414", navy3: "#1f1f1f", line: "#3a3a3a", text: "#f5f5f5", muted: "#b8b8b8",
     blue: "#ff7a1a", purple: "#ff9e4a", amber: "#ff7a1a", good: "#5dd39e", bad: "#f26d7d",
 };
 const COLORS = [BRAND.blue, BRAND.purple, "#5fd4c8", "#e6d94a", "#ff7eb6", "#8bd450", "#c3a6ff", "#9aa4b2"];
 const TARGET = BRAND.amber, CUT = BRAND.bad, ADD = BRAND.good;
 const MAX_OTHERS = 8;  // excluded detections (one SAM3 track each)
+const MAX_DETECTIONS = 12;  // the one Find cap (SAM3 node, JS and the report node): top by confidence (when
+                            // reported) then area; more just floods the viewer
 
 const SANS = `"Hanken Grotesk", "Segoe UI", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", "Cascadia Mono", Consolas, monospace`;
 const css = `
-.sm-root{display:flex;flex-direction:column;gap:6px;font:12px/1.35 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
-.sm-preset{display:flex;align-items:center;gap:10px;min-height:30px}
+.sm-root{display:flex;flex-direction:column;gap:6px;font:12.5px/1.4 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
 .sm-file{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:62%;height:26px;box-sizing:border-box;padding:0 11px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:11px/1 ${MONO};color:${BRAND.muted}}
 .sm-file .sm-dot{flex:0 0 7px}.sm-file span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sm-file.ok{border-color:${BRAND.good}66;color:${BRAND.text}}.sm-file.warn{border-color:${BRAND.amber}88;color:${BRAND.text}}
-.sm-select{appearance:none;-webkit-appearance:none;color-scheme:dark;height:30px;box-sizing:border-box;min-width:210px;max-width:100%;padding:0 32px 0 12px;background:${BRAND.navy2} url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23ff7a1a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 11px center;color:${BRAND.text};border:1px solid ${BRAND.line};border-radius:8px;font:600 12.5px/1 ${SANS};cursor:pointer;outline:none}
+.sm-select{appearance:none;-webkit-appearance:none;color-scheme:dark;height:30px;box-sizing:border-box;min-width:0;max-width:100%;padding:0 30px 0 12px;background:${BRAND.navy2} url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23ff7a1a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 11px center;color:${BRAND.text};border:1px solid ${BRAND.line};border-radius:8px;font:600 12.5px/1 ${SANS};cursor:pointer;outline:none}
 .sm-select:hover{border-color:${BRAND.amber}}.sm-select:focus-visible{border-color:${BRAND.amber};box-shadow:0 0 0 2px ${BRAND.amber}55}
 .sm-select option{background:${BRAND.navy3};color:${BRAND.text};font:600 12.5px ${SANS}}
 .sm-empty-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
@@ -52,15 +57,13 @@ const css = `
 .sm-dlg-row:hover,.sm-dlg-row:focus-visible{background:${BRAND.navy3};outline:none;color:${BRAND.amber}}
 .sm-dlg-row.dim{color:${BRAND.muted}}.sm-dlg-row.dir{font-weight:600}
 .sm-dlg-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid ${BRAND.line}}
-.sm-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.sm-root [hidden]{display:none!important}
-.sm-sp{flex:1 1 0;min-width:0}
+.sm-root [hidden]{display:none!important}.sm-sp{flex:1 1 0;min-width:0}
 .sm-state{display:flex;align-items:center;gap:8px;min-height:30px}
 .sm-stepper{display:inline-flex;gap:2px;background:#0a0a0a;border:1px solid #3a3a3a;border-radius:8px;padding:2px}
-.sm-stepper button{border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#a3a3a3}
+.sm-stepper button{border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#b8b8b8}
 .sm-stepper button:hover{color:#f5f5f5}.sm-stepper button.on{background:#ff7a1a;color:#0a0a0a}
 .sm-stepper button.done{color:#5dd39e}
-.sm-state-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px/1.4 ${MONO};color:${BRAND.muted}}
+.sm-state-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 ${MONO};color:#cfcfcf}
 .sm-file{cursor:pointer}.sm-file:hover{border-color:${BRAND.amber}}
 .sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
@@ -90,18 +93,17 @@ const css = `
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
 .sm-input::placeholder{color:${BRAND.muted}}
 .sm-find .sm-btn{height:auto;border:0;border-left:1px solid ${BRAND.line};border-radius:0}
-.sm-view{position:relative;flex:0 0 auto;width:100%;aspect-ratio:16/9;min-height:180px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
+.sm-view{position:relative;flex:1 1 auto;width:100%;min-height:220px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
-.sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
-.sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
+.sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0ae0;border-radius:8px;padding:6px 10px;pointer-events:none;font:12px/1.45 ${SANS};color:#e8e8e8}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:${BRAND.line}}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:${BRAND.line}}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
 .sm-seg button.on{background:${BRAND.purple};color:${BRAND.navy}}
 .sm-qc{display:flex;gap:6px;flex-wrap:wrap}
-.sm-layers{display:flex;gap:6px;flex-wrap:wrap}
+.sm-layers{display:flex;gap:6px;flex-wrap:wrap;max-height:58px;overflow-y:auto;scrollbar-width:thin}
 .sm-layer{display:inline-flex;align-items:center;gap:7px;height:26px;box-sizing:border-box;padding:0 5px 0 10px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:600 11.5px/1 ${SANS};color:${BRAND.text};cursor:pointer;white-space:nowrap}
 .sm-layer:hover{border-color:${BRAND.amber}}
 .sm-layer.on{border-color:${BRAND.amber};background:${BRAND.navy3}}
@@ -166,6 +168,9 @@ const nextPrefix = (p) => {
     const m = /^(.*)_(\d+)$/.exec(p);
     return m ? `${m[1]}_${+m[2] + 1}` : `${p}_2`;
 };
+
+/** Shortest readable label for a canvas tag: the layer name, hard-clipped (full names live in the layer chips). */
+const shortTag = (s) => (s.length > 14 ? s.slice(0, 13) + "…" : s);
 
 const SAM3_MISSING = "Needs the ComfyUI-SAM3 node pack: open the Manager > Custom Nodes Manager, search SAM3, install " +
     "ComfyUI-SAM3, then restart ComfyUI.";
@@ -325,6 +330,20 @@ function boxIou(a, b) {
     return inter / (aw * ah + bw * bh - inter || 1);
 }
 
+/** Top MAX_DETECTIONS by confidence (SAM3 reports none today, so area decides), area as tie-break.
+ *  `keep` (a box) always survives: a re-Find must not cap away the current target. */
+function capDetections(list, keep = null) {
+    if (list.length <= MAX_DETECTIONS) return list;
+    const score = (p) => [p.confidence ?? p.score ?? 0, p.area || 0];
+    const ranked = [...list].sort((a, b) => score(b)[0] - score(a)[0] || score(b)[1] - score(a)[1]);
+    const kept = ranked.slice(0, MAX_DETECTIONS);
+    if (keep && !kept.some((p) => boxIou(p.box, keep) > 0.25)) {
+        const match = ranked.slice(MAX_DETECTIONS).sort((a, b) => boxIou(b.box, keep) - boxIou(a.box, keep))[0];
+        if (match && boxIou(match.box, keep) > 0.25) kept[MAX_DETECTIONS - 1] = match;
+    }
+    return kept;
+}
+
 /** Stable key of a detection across re-Finds: its temp mask filename (unique per detect run). */
 const keyOf = (p) => p?.mask?.filename || `d${p?.id}`;
 
@@ -395,6 +414,7 @@ class Picker {
         // Each mode shows only its own controls; the viewer stays one canvas underneath.
         this.stateText = el("span", "sm-state-text");
         const stateLine = el("div", "sm-state");
+        const headerRow = el("div", "sm-state");  // plate chip + reload/advanced: one light row above the stepper
         this.stepper = el("div", "sm-stepper");
         this.stepBtns = {};
         for (const [k, label] of [["plate", "1 Plate"], ["subject", "2 Subject"], ["render", "3 Render"]]) {
@@ -408,7 +428,7 @@ class Picker {
         this.reloadBtn.onclick = () => this.loadPlate();
         this.advBtn = btn("quiet", "tune", "Advanced");
         this.advBtn.onclick = () => this.toggleAdvanced();
-        stateLine.append(this.stepper, this.stateText, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
+        stateLine.append(this.stepper, this.stateText);
 
         this.tabs = el("div", "sm-seg sm-ov-tl");
         for (const [k, label] of [["pick", "Pick"], ["result", "Result"]]) {
@@ -450,7 +470,7 @@ class Picker {
         this.promptBox.addEventListener("keydown", (e) => { if (e.key === "Enter") this.detect(); });
         this.promptBox.addEventListener("change", () => { this.picks.prompt = this.promptText(); this.writePicks(); });
         this.detectBtn = btn("", "find", "Find");
-        this.detectBtn.title = "Detect every match on this frame, then click the one you want";
+        this.detectBtn.title = "Detect up to " + MAX_DETECTIONS + " matches on this frame, then click the one you want";
         this.detectBtn.onclick = (e) => this.detect(false, e.shiftKey);  // Shift+Find = multi-frame
         this.findEl = el("div", "sm-find sm-ov-tr");
         this.findEl.append(this.promptBox, this.detectBtn);
@@ -475,7 +495,21 @@ class Picker {
         for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
         this.outBox.addEventListener("change", () => { if (this.w.filename_prefix) this.w.filename_prefix.value = this.outBox.value; });
         this.actions = el("div", "sm-actions");
-        this.actions.append(this.clearBtn, this.newBtn, this.outBox, el("span", "sm-sp"), this.previewBtn, this.runBtn);
+        // Preset select lives on the Render screen: it is a quality/output choice, not part of picking.
+        const sel = el("select", "sm-select"); this.presetSel = sel;
+        sel.title = "Preset: Best = v7, 1 LTX pass (fast) · Prime = v12, 2 LTX passes (best edges). "
+            + "Everyone / Draft: Advanced widgets";
+        for (const [v, t] of [["fast", "Best"], ["best", "Prime"]]) {
+            const o = el("option", null, t); o.value = v; sel.append(o);
+        }
+        for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
+        sel.onchange = () => {
+            if (this.w.skip_sam3) this.w.skip_sam3.value = false;  // choosing a preset leaves "everyone" (Advanced)
+            if (this.w.quality)
+                this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
+            this.syncQuality();
+        };
+        this.actions.append(this.clearBtn, this.newBtn, sel, this.outBox, el("span", "sm-sp"), this.previewBtn, this.runBtn);
 
         const view = this.view = el("div", "sm-view");
         this.canvas = el("canvas");
@@ -527,31 +561,16 @@ class Picker {
         }
         this.scrub.append(this.transport, this.slider, this.frameLabel, this.markers, this.spanBtns);
 
-        this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
         this.qc.hidden = true;  // QC badges live behind the Advanced toggle: the default view stays quiet
-        const preset = el("div", "sm-preset");
         const chip = el("button", "sm-file warn"); chip.type = "button"; this.fileChip = chip;
         chip.onclick = () => {  // plate name = change plate (images input wins when connected: then it reloads)
             const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
             if (linked) this.loadPlate(); else this.browsePlate();
         };
         for (const ev of ["pointerdown", "mousedown"]) chip.addEventListener(ev, (e) => e.stopPropagation());
-        const sel = el("select", "sm-select"); this.presetSel = sel;
-        sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
-        for (const [v, t] of [["fast", "Preset: Best"], ["best", "Preset: Prime"]]) {
-            const o = el("option", null, t); o.value = v; sel.append(o);
-        }
-        for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
-        sel.onchange = () => {
-            if (this.w.skip_sam3) this.w.skip_sam3.value = sel.value === "everyone";
-            // Everyone: keep the quality as it was (greyed out and unused in that mode)
-            if (sel.value !== "everyone" && this.w.quality)
-                this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
-            this.syncQuality();
-        };
-        preset.append(chip, el("span", "sm-sp"), sel);
-        root.append(preset, stateLine, view, this.layers, this.scrub, this.status, this.qc, this.actions, aboutPanel());
+        headerRow.append(chip, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
+        root.append(headerRow, stateLine, view, this.layers, this.scrub, this.qc, this.actions, aboutPanel());
 
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
@@ -580,18 +599,18 @@ class Picker {
         this.updateStatus();
     }
 
-    /** Preset select mirrors the widgets (reopened workflow, or the user changed Quality / skip_sam3 directly). */
+    /** Preset select mirrors the widgets (reopened workflow, or the user changed Quality / skip_sam3 directly).
+     *  Everyone / Draft are set in the Advanced widgets only: shown as extra entries instead of a wrong "Best",
+     *  added and removed as needed (they are not base list entries). */
     syncPreset() {
         if (!this.presetSel) return;
-        if (this.everyone()) { this.presetSel.value = "everyone"; return; }
+        [...this.presetSel.options].filter((o) => o.dataset.extra).forEach((o) => o.remove());
         const q = String(this.w.quality?.value ?? "");
-        // Draft is set in Advanced only: show it as such instead of a wrong "Preset: Fast" (it is not a list entry).
-        let extra = [...this.presetSel.options].find((o) => o.dataset.extra);
-        if (q.startsWith("Draft")) {
-            if (!extra) { extra = el("option", null, "Preset: Draft (Advanced)"); extra.value = "draft"; extra.dataset.extra = "1"; this.presetSel.append(extra); }
-            this.presetSel.value = "draft";
+        if (this.everyone() || q.startsWith("Draft")) {
+            const [v, t] = this.everyone() ? ["everyone", "Everyone (Advanced)"] : ["draft", "Draft (Advanced)"];
+            const extra = el("option", null, t); extra.value = v; extra.dataset.extra = "1"; this.presetSel.append(extra);
+            this.presetSel.value = v;
         } else {
-            extra?.remove();
             this.presetSel.value = q.startsWith("Best") ? "best" : "fast";
         }
     }
@@ -613,6 +632,10 @@ class Picker {
         if (this.info && (this.loadedSrc === undefined || this.loadedSrc === path)) {
             state = "ok";
             text = `${path ? base(path) : "images input"} · ${this.info.width}×${this.info.height} · ${this.info.frames} fr`;
+            const { width: w, height: h } = this.info;
+            if (!(w === 1920 && (h === 1080 || h === 1088)))  // LTX alpha-gen's sweet spot: 1920x1088
+                title += "\nLTX alpha-gen is tuned for 1920x1088 (1080p is padded automatically). Other sizes work, "
+                    + "but edges can be softer. Resize upstream for best quality; for 4K, matte a 1080p proxy.";
         } else if (this.info && this.loadedSrc !== path) {
             text = `${path ? base(path) : "images input"} · changed, Load plate again`;
         } else if (path) {
@@ -653,11 +676,7 @@ class Picker {
         const big = !iw || iw > bw || ih > bh;
         grey(this.w.native_edges, !big);
         grey(this.w.clean_plate_lora, this.w.edge_colour?.value !== "perfect");  // v15: only perfect uses it
-        this.runBtn.title = this.picks.span ? `Render span frames ${this.num(this.picks.span.in)}-${this.num(this.picks.span.out)}`
-            : everyone ? "Matte the whole plate with plain LTX (everyone in frame) and save the files"
-            : (this.w.track_backward?.value ?? true)
-            ? "Matte the whole plate (picks are tracked backward and forward) and save the files"
-            : "Matte every frame from the pick frame to the end and save the files";
+        this.updateRunTitle();
         this.previewBtn.title = `Matte 49 frames from the ${everyone ? "scrubber" : "pick"} frame (a few minutes) to check the edges first`;
         this.syncPreset();
         if (this.stateText) this.syncUI();  // "matte everyone" needs no subject: enables Preview / Render
@@ -665,6 +684,25 @@ class Picker {
     }
 
     everyone() { return !!this.w.skip_sam3?.value; }
+
+    /** Render button tooltip: what it does plus a rough time estimate (measured 5080 runs; was a status chip). */
+    updateRunTitle() {
+        const everyone = this.everyone();
+        this.runBtn.title = this.picks.span ? `Render span frames ${this.num(this.picks.span.in)}-${this.num(this.picks.span.out)}`
+            : everyone ? "Matte the whole plate with plain LTX (everyone in frame) and save the files"
+            : (this.w.track_backward?.value ?? true)
+            ? "Matte the whole plate (picks are tracked backward and forward) and save the files"
+            : "Matte every frame from the pick frame to the end and save the files";
+        if (this.info?.frames) {
+            // node.py: matte-everyone runs Fast; overlap (v13) replaces the quality setting (3 LTX passes, so at least Best)
+            const q = everyone ? "Fast" : this.w.overlap_mode?.value ? "Best" : String(this.w.quality?.value || "");
+            const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
+            const sp = this.picks.span;  // full Render covers only the In/Out span
+            const frames = sp ? Math.max(1, Math.abs(sp.out - sp.in) + 1) : this.info.frames;
+            const mins = Math.max(1, Math.round(frames * per / 60));
+            this.runBtn.title += ` · about ${mins} min for ${frames} frames (rough estimate, one GPU)`;
+        }
+    }
 
     /** Plate frame number of index i (first_frame, e.g. 1001 for VFX plates). */
     num(i) { return (this.info?.first_frame ?? this.w.first_frame?.value ?? 1) + i; }
@@ -817,60 +855,11 @@ class Picker {
         this.syncQuality();
     }
 
+    /** Quiet by default: the state line (syncUI) carries the essentials, everything else lives in tooltips
+     *  (plate size advice on the file chip, time estimate on the Render button, cut/add frames on the markers). */
     updateStatus() {
-        const p = this.picks;
-        const chip = (color, text) => {
-            const c = el("span", "sm-chip");
-            const d = el("span", "sm-dot"); d.style.background = color;
-            c.append(d, document.createTextNode(text));
-            return c;
-        };
-        const kids = [];
-        if (this.info) {  // LTX alpha-gen is tuned for 1920x1088; a 1920x1080 plate is padded to it automatically
-            const { width: w, height: h } = this.info;
-            const best = w === 1920 && (h === 1080 || h === 1088);
-            const c = chip(best ? ADD : BRAND.amber, `plate ${w}×${h}`);  // the advice lives in the tooltip
-            c.title = best ? "Best size for LTX alpha-gen."
-                : "LTX alpha-gen is tuned for 1920x1088 (1080p plates are padded automatically). Other sizes work, "
-                  + "but edges can be softer. Resize upstream for best quality; for 4K, matte a 1080p proxy.";
-            kids.push(c);
-        }
-        if (p.target) kids.unshift(chip(TARGET, p.target.box ? `target #${p.target.id + 1} (frame ${this.num(p.target.frame)})`
-            : `target: clicked object (frame ${this.num(p.target.frame)})`));
-        if (p.others.length) kids.push(chip(COLORS[0], `excluded ${p.others.length}`));
-        if (this.maskHidden) {  // H over the plate toggles the masks: the state must be visible, not guessed
-            const c = chip(BRAND.muted, "masks hidden (H)");
-            c.title = "Detection masks and boxes are hidden. Click to show them (or press H over the plate).";
-            c.style.cursor = "pointer";
-            c.onclick = () => { this.maskHidden = false; this.render(); };
-            kids.push(c);
-        }
-        for (const [kind, color, sym] of [["cuts", CUT, "×"], ["adds", ADD, "+"]])
-            p[kind].forEach((c, i) => {
-                const elc = chip(color, `${sym} f${this.num(c.frame)}`);
-                elc.title = "Click: jump / Alt+click: delete";
-                elc.style.cursor = "pointer";
-                elc.onclick = (e) => {
-                    if (e.altKey) { this.picks[kind].splice(i, 1); this.writePicks(); }
-                    else this.seek(c.frame);
-                    this.render();
-                };
-                kids.push(elc);
-            });
-        if (this.info?.frames) {  // rough render estimate from measured 5080 runs
-            // node.py: matte-everyone runs Fast; overlap (v13) replaces the quality setting (3 LTX passes, so at least Best)
-            const q = this.everyone() ? "Fast" : this.w.overlap_mode?.value ? "Best" : String(this.w.quality?.value || "");
-            const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
-            const sp = this.picks.span;  // full Render covers only the In/Out span
-            const frames = sp ? Math.max(1, Math.abs(sp.out - sp.in) + 1) : this.info.frames;
-            const mins = Math.max(1, Math.round(frames * per / 60));
-            const c = chip(BRAND.muted, `~${mins} min est.`);
-            c.title = `Rough estimate for ${frames} frames, measured on one GPU; subject size and `
-                    + `resolution change it.`;
-            kids.push(c);
-        }
-        this.status.replaceChildren(...kids);
         this.updateFileChip();
+        this.updateRunTitle();
         this.syncUI();
     }
 
@@ -915,7 +904,8 @@ class Picker {
             : this.picks.target ? (this.picks.target.box ? `target #${this.picks.target.id + 1}` : "target: clicked object")
             : "no subject yet";
         this.stateText.textContent = plate
-            ? [who, range, result ? "result ready" : null].filter(Boolean).join("  ·  ")
+            ? [who, range, result ? "result ready" : null, this.maskHidden ? "masks hidden (H)" : null]
+                .filter(Boolean).join("  ·  ")
             : "no plate — click the plate name above, drop a file, or connect 'images'";
         // Render is always the main action and names its range; Preview stays small and optional.
         this.runBtn.label.textContent = plate ? `Render ${sp ? `${this.num(sp.in)}–${this.num(sp.out)}` : "all"}` : "Render";
@@ -931,8 +921,6 @@ class Picker {
         this.emptyCard.hidden = mode !== "plate" || this.tab === "result";
         // Loaded plate: only a bottom bar over the image, never the full Change-plate card.
         this.emptyCard.classList.toggle("bar", plate);
-        if (this.view) this.view.style.aspectRatio = plate && this.info.width && this.info.height
-            ? `${this.info.width}/${this.info.height}` : "16/9";
         this.emptyTitle.textContent = plate ? "Change plate" : "Drop plate here";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
@@ -945,12 +933,12 @@ class Picker {
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
         this.scrub.hidden = !this.info || mode === "plate";
-        this.status.hidden = !this.info || mode === "plate";
         this.layers.hidden = mode !== "subject";
         this.actions.hidden = !plate || mode === "plate";
         this.tabs.hidden = this.tabs.hidden || mode !== "render";
         // Subject screen = pick/cut tools only; Render screen = output path + Preview/Render only.
         this.previewBtn.hidden = this.runBtn.hidden = this.outBox.hidden = mode !== "render";
+        if (this.presetSel) this.presetSel.hidden = mode !== "render";
         this.clearBtn.hidden = mode !== "subject" || (!subject && !this.picks.cuts.length && !this.picks.adds.length);
         this.newBtn.hidden = mode !== "render" || !result;  // once a subject has rendered
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
@@ -973,7 +961,15 @@ class Picker {
         const d = this.picks.detect;
         this.subjects = [];
         if (!d) return this.restoreParts();
-        for (const saved of d.subjects || d.people || []) {  // `people`: picks saved before any-subject detection
+        // Workflows saved before the Find cap can hold 50+ detections: cap on restore too (target survives),
+        // renumber, and remap target/others ids to the new numbering.
+        const savedAll = d.subjects || d.people || [];
+        const capped = capDetections(savedAll, this.picks.target?.box)
+            .sort((a, b) => a.box[0] - b.box[0]);
+        const idMap = new Map(capped.map((p, i) => [p.id, i]));
+        if (this.picks.target?.box && idMap.has(this.picks.target.id)) this.picks.target.id = idMap.get(this.picks.target.id);
+        for (const o of this.picks.others || []) if (o.frame === d.frame && idMap.has(o.id)) o.id = idMap.get(o.id);
+        for (const saved of capped.map((p, i) => ({ ...p, id: i }))) {  // `people`: picks saved before any-subject detection
             const p = { ...saved };  // overlays stay out of the picks JSON (pixel arrays would bloat the workflow)
             try { p.overlay = tintMask(await loadImage(viewUrl(p.mask)), COLORS[p.id % COLORS.length]); }
             catch { p.overlay = null; }  // temp files are gone after a restart: fall back to boxes
@@ -1135,7 +1131,7 @@ class Picker {
                 m: { class_type: "LoadSAM3Model", inputs: { precision: "auto" } },
                 g: { class_type: "SAM3Grounding", inputs: { sam3_model_config: ["m", 0], image: ["f", 0],
                                                            confidence_threshold: thr > 0 ? thr : 0.3,
-                                                           text_prompt: term, max_detections: -1 } },
+                                                           text_prompt: term, max_detections: MAX_DETECTIONS } },
                 r: { class_type: "AlphaPrime_DetectReport", inputs: { masks: ["g", 0], frame, token } },
             }), "r", "alphaprime_detect");
             found.push(...(out.subjects || out.people || []).map((p) => ({ ...p, label: term })));
@@ -1146,7 +1142,9 @@ class Picker {
         for (const p of found.sort((a, b) => b.area - a.area)) {
             if (!kept.some((q) => boxIou(p.box, q.box) > 0.5)) kept.push(p);
         }
-        const subjects = kept.sort((a, b) => a.box[0] - b.box[0]).map((p, i) => ({ ...p, id: i }));
+        // Cap the combined multi-term result too (each term alone is already capped at the SAM3 node).
+        const keepBox = this.picks.target?.box && this.picks.target.frame === frame ? this.picks.target.box : null;
+        const subjects = capDetections(kept, keepBox).sort((a, b) => a.box[0] - b.box[0]).map((p, i) => ({ ...p, id: i }));
         for (const p of subjects) p.overlay = tintMask(await loadImage(viewUrl(p.mask)), COLORS[p.id % COLORS.length]);
         return subjects;
     }
@@ -1430,7 +1428,12 @@ class Picker {
         if (key === this._layersKey) return;
         this._layersKey = key;
         box.hidden = false;
-        box.replaceChildren(...subs.map((p) => {
+        const shown = subs.slice(0, MAX_DETECTIONS);
+        if (tid != null && !shown.some((p) => p.id === tid)) {
+            const t = subs.find((p) => p.id === tid);
+            if (t) shown[shown.length - 1] = t;  // the selected layer's chip is never capped away
+        }
+        const chips = shown.map((p) => {
             const c = el("span", `sm-layer${p.id === tid ? " on" : ""}`);
             const dot = el("span", "sm-dot");
             dot.style.background = p.id === tid ? TARGET : COLORS[p.id % COLORS.length];
@@ -1468,7 +1471,13 @@ class Picker {
                 this.writePicks(); this.render();
             };
             return c;
-        }));
+        });
+        if (subs.length > shown.length) {
+            const more = el("span", "sm-layer", `+${subs.length - shown.length} more (Find capped at ${MAX_DETECTIONS})`);
+            more.title = "Only the largest detections are shown; refine the Find word to narrow them";
+            chips.push(more);
+        }
+        box.replaceChildren(...chips);
     }
 
     /** Click anywhere that is not a detection: SAM3 segments that point and it becomes the target. */
@@ -1560,7 +1569,8 @@ class Picker {
                 g.setLineDash(isT || isH ? [] : [4, 4]);
                 g.strokeRect(bx, by, w * r.w, h * r.h);
                 g.setLineDash([]);
-                const tag = this.layerName(p);
+                if (!isH) continue;  // tags only on hover (target tag is drawn with the unified matte)
+                const tag = shortTag(this.layerName(p));
                 g.font = `600 10px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
                 const tw = g.measureText(tag).width + 8;
                 g.fillStyle = color;
@@ -1648,7 +1658,7 @@ class Picker {
         const bx = r.x + x0 * r.w, by = r.y + y0 * r.h;
         g.strokeStyle = TARGET; g.lineWidth = 2.5; g.setLineDash([]);
         g.strokeRect(bx, by, (x1 - x0) * r.w, (y1 - y0) * r.h);
-        const tag = targetSub ? this.layerName(targetSub) : "target";
+        const tag = targetSub ? shortTag(this.layerName(targetSub)) : "target";
         g.font = `600 10px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
         const tw = g.measureText(tag).width + 8;
         g.fillStyle = TARGET;
