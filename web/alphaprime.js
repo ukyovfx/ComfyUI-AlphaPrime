@@ -897,6 +897,11 @@ class Picker {
 
     /** quiet: auto-detect on a click (no alert when nothing is found). */
     async detect(quiet = false, multi = false) {
+        if (this.busy) return;
+        this.busy = true;
+        try { return await this.detectInner(quiet, multi); } finally { this.busy = false; }
+    }
+    async detectInner(quiet = false, multi = false) {
         if (noSam3()) { alert(`${TITLE}: ${SAM3_MISSING}`); return; }
         this.detectBtn.disabled = true;
         this.detectBtn.label.textContent = "Finding…";
@@ -904,7 +909,7 @@ class Picker {
             if (!this.info) await this.loadPlate();
             if (!this.info) return;
             const prompt = this.promptText();
-            this.promptBox.value = prompt;
+            // keep typed prompt as-is
             // Multi-frame detect: start / current / end, merged, so people entering later are found too.
             const total = this.info.frames || 1;
             const frames = multi ? [...new Set([0, this.frame, total - 1])] : [this.frame];
