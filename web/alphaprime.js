@@ -327,17 +327,13 @@ function aboutPanel() {
     details.append(sum);
     const body = el("div", "sm-about-body");
     const links = el("div", "sm-about-links");
-    links.append(
-        link("https://comfycompositing.com", "comfycompositing.com"),
-        link("https://comfycompositing.com/contact", "Commercial license"),
-        link("https://github.com/rik-python/ComfyUI-Comfy-Pro-Alpha-Generator", "Docs and updates"),
-    );
+    links.append(link("https://github.com/ukyovfx/ComfyUI-AlphaPrime", "GitHub"));
     const by = el("p", "sm-by");
-    by.append("Created by ", el("b", null, "Rikin Patel"), " at Comfy Compositing.");
+    by.append("By ", el("b", null, "Ukyo Matsuo"), ".");
     body.append(
         by,
-        para("Mattes one chosen subject with generative edge quality. SAM3 picks the subject, LTX-2.5 alpha-gen draws the edge."),
-        para("Open source under GPL-3.0. Closed-source commercial licenses are available from Comfy Compositing."),
+        para("SAM3 picks the subject, LTX-2.5 alpha-gen redraws the edge."),
+        para("GPL-3.0. Fork of Comfy Pro Alpha Generator by Rikin Patel."),
         links,
     );
     details.append(body);
