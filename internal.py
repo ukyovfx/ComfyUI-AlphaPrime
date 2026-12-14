@@ -413,12 +413,15 @@ class Refine(io.ComfyNode):
         model, proc = _vitmatte(vitmatte)
         pbar = comfy.utils.ProgressBar(2 * n)
         vit = np.empty_like(sel)
-        for f in range(n):
-            comfy.model_management.throw_exception_if_processing_interrupted()
-            vit[f] = E.vitmatte_frame(model, proc, rgb[f], sel[f], erode, dilate)
-            pbar.update(1)
-        _VITMATTE.clear()
-        comfy.model_management.soft_empty_cache()
+        try:
+            for f in range(n):
+                comfy.model_management.throw_exception_if_processing_interrupted()
+                vit[f] = E.vitmatte_frame(model, proc, rgb[f], sel[f], erode, dilate)
+                pbar.update(1)
+        finally:  # an interrupt or error mid-loop must not leave ViTMatte resident on the GPU
+            _VITMATTE.clear()
+            del model
+            comfy.model_management.soft_empty_cache()
 
         sel, vit, oth = E.stabilize([sel, vit, oth], E.to_gray(rgb), radius=radius,
                                     progress=lambda i, t: pbar.update(1))
@@ -902,7 +905,11 @@ def _out_dir(prefix):
     """filename_prefix -> folder under ComfyUI/output (a prefix like ../x must not write outside it, as SaveImage)."""
     base = os.path.realpath(folder_paths.get_output_directory())
     out = os.path.realpath(os.path.join(base, prefix))
-    if os.path.commonpath([base, out]) != base:
+    try:
+        inside = os.path.commonpath([base, out]) == base
+    except ValueError:  # Windows: a prefix on another drive ("D:/x") has no common path with base
+        inside = False
+    if not inside:
         raise ValueError(f"filename_prefix '{prefix}' points outside the ComfyUI output folder")
     os.makedirs(out, exist_ok=True)
     return out
@@ -1191,6 +1198,13 @@ class EdgeColour(io.ComfyNode):
 
 # ------------------------------------------------------------------ detection report (for the picker UI)
 
+def _safe_token(token):
+    """The picker's token goes into a temp file name: keep letters, digits, '_' and '-' only (a '../' in a token
+    sent straight to the API must not write outside temp/comfy_pro_alpha_detect)."""
+    import re
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(token or ""))[:64]
+
+
 class DetectReport(io.ComfyNode):
     """Turns SAM3 text detections (any subject) on one frame into boxes + mask PNGs the picker draws as overlays."""
 
@@ -1210,6 +1224,7 @@ class DetectReport(io.ComfyNode):
         tmp = folder_paths.get_temp_directory()
         sub = "comfy_pro_alpha_detect"
         os.makedirs(os.path.join(tmp, sub), exist_ok=True)
+        token = _safe_token(token)
         subjects = []
         h, w = m.shape[1:]
         # Cap at the 12 largest: a broad word ("glass" on a shoji screen) otherwise writes 50+ mask PNGs
@@ -1222,7 +1237,7 @@ class DetectReport(io.ComfyNode):
                 continue
             x0, x1, y0, y1 = xs.min() / w, (xs.max() + 1) / w, ys.min() / h, (ys.max() + 1) / h
             name = f"det_{token}_{i}.png"
-            Image.fromarray(((mk > 0.5) * 255).astype(np.uint8), "L").save(os.path.join(tmp, sub, name))
+            Image.fromarray(((mk > 0.5) * 255).astype(np.uint8)).save(os.path.join(tmp, sub, name))  # 2-D uint8 = "L"
             subjects.append({"id": len(subjects), "box": [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0],
                            "area": float((mk > 0.5).mean()),
                            "mask": {"filename": name, "subfolder": sub, "type": "temp"}})
@@ -1246,8 +1261,9 @@ class PartReport(io.ComfyNode):
         tmp = folder_paths.get_temp_directory()
         sub = "comfy_pro_alpha_detect"
         os.makedirs(os.path.join(tmp, sub), exist_ok=True)
+        token = _safe_token(token)
         name = f"part_{token}.png"
-        Image.fromarray(((m > 0.5) * 255).astype(np.uint8), "L").save(os.path.join(tmp, sub, name))
+        Image.fromarray(((m > 0.5) * 255).astype(np.uint8)).save(os.path.join(tmp, sub, name))  # 2-D uint8 = "L"
         return io.NodeOutput(ui={"alphaprime_part": [{"token": token,
                                                           "mask": {"filename": name, "subfolder": sub, "type": "temp"}}]})
 

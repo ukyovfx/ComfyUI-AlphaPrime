@@ -33,6 +33,8 @@ class LoadPlateSequence(io.ComfyNode):
 
     @classmethod
     def validate_inputs(cls, path, **kw):
+        if not (path or "").strip().strip('"'):  # "" would resolve to ComfyUI/input itself and load every image in it
+            return "path is empty: set a folder of frames or a pattern like D:/plates/sh010/plate.####.exr"
         try:
             V.seq_files(path)
         except (FileNotFoundError, OSError) as e:
@@ -51,11 +53,18 @@ class LoadPlateSequence(io.ComfyNode):
         if not files:
             raise ValueError(f"no frames in range {first}-{last} for {path}")
         pbar = comfy.utils.ProgressBar(len(files))
-        frames = []
-        for _, p in files:
-            frames.append(V.read_image(p))
+        first_img = V.read_image(files[0][1])  # sizes the uint8 array: no list of frames plus a stacked copy
+        arr = np.empty((len(files),) + first_img.shape, np.uint8)
+        arr[0] = first_img
+        pbar.update(1)
+        for i, (_, p) in enumerate(files[1:], start=1):
+            img = V.read_image(p)
+            if img.shape != first_img.shape:
+                raise ValueError(f"plate frame size changed at {os.path.basename(p)} "
+                                 f"({img.shape[1]}x{img.shape[0]} vs {first_img.shape[1]}x{first_img.shape[0]})")
+            arr[i] = img
             pbar.update(1)
-        images = torch.from_numpy(np.stack(frames)).float() / 255.0
+        images = torch.from_numpy(arr).float() / 255.0
         first_frame = files[0][0] if files[0][0] is not None else 1
         return io.NodeOutput(images, fps, first_frame)
 

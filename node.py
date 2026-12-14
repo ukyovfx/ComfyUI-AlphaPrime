@@ -436,6 +436,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
             lo = max(0, min([int(span["in"]), int(span["out"]), pick] + part_frames))
             hi = min(n_video - 1, max([int(span["in"]), int(span["out"]), pick] + part_frames))
             start, count = lo, hi - lo + 1
+        if count <= 0:  # an empty plate (0 frames) would reach E.chunk_starts / the LTX latents with length 0
+            raise ValueError("AlphaPrime: the plate has no frames to matte. Click Load plate and check the plate path / range.")
         L = min(chunk, E.ltx_frames(count) if count >= chunk else 8 * math.ceil((count - 1) / 8) + 1)
         if render == RENDER[1]:
             count = min(count, L)

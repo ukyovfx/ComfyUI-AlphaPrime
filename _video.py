@@ -89,17 +89,25 @@ def proxy_mp4(images, fps, key):
     # yuv420p needs even sizes: pad by edge replicate (SAM3 masks are cropped back by TrackMasks' resize/crop)
     ph, pw = h % 2, w % 2
     # PyAV (bundled FFmpeg) in-process: no system ffmpeg needed
-    with av.open(out + ".part.mp4", "w") as container:
-        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001))
-        stream.width, stream.height, stream.pix_fmt = w + pw, h + ph, "yuv420p"
-        stream.options = {"crf": "12"}
-        for i in range(n):
-            fr = images[i]  # PlateInput hands us uint8: no float copy of the whole plate here
-            f = (fr.cpu().numpy() if fr.dtype == torch.uint8
-                 else (fr.float().clamp(0, 1).cpu().numpy() * 255 + 0.5).astype(np.uint8))
-            if ph or pw:
-                f = np.pad(f, ((0, ph), (0, pw), (0, 0)), mode="edge")
-            container.mux(stream.encode(av.VideoFrame.from_ndarray(np.ascontiguousarray(f), format="rgb24")))
-        container.mux(stream.encode())  # flush
-    os.replace(out + ".part.mp4", out)
+    part = out + ".part.mp4"
+    try:
+        with av.open(part, "w") as container:
+            stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001))
+            stream.width, stream.height, stream.pix_fmt = w + pw, h + ph, "yuv420p"
+            stream.options = {"crf": "12"}
+            for i in range(n):
+                fr = images[i]  # PlateInput hands us uint8: no float copy of the whole plate here
+                f = (fr.cpu().numpy() if fr.dtype == torch.uint8
+                     else (fr.float().clamp(0, 1).cpu().numpy() * 255 + 0.5).astype(np.uint8))
+                if ph or pw:
+                    f = np.pad(f, ((0, ph), (0, pw), (0, 0)), mode="edge")
+                container.mux(stream.encode(av.VideoFrame.from_ndarray(np.ascontiguousarray(f), format="rgb24")))
+            container.mux(stream.encode())  # flush
+        os.replace(part, out)
+    except BaseException:  # interrupted / failed encode: no half-written .part.mp4 left in temp
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
     return out

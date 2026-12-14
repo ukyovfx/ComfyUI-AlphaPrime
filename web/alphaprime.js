@@ -374,6 +374,7 @@ class Picker {
         api.removeEventListener("execution_error", this.onStop);
         api.removeEventListener("execution_interrupted", this.onStop);
         this.resizeObs?.disconnect();
+        clearTimeout(this._outTimer);
         this.destroyed = true;
     }
 
@@ -461,10 +462,12 @@ class Picker {
         this.emptyCard.addEventListener("drop", (e) => {
             e.preventDefault(); e.stopPropagation();  // not the app's own drop handler (it would open the file as a workflow)
             this.emptyCard.classList.remove("drag");
-            const f = e.dataTransfer?.files?.[0];
-            const path = f?.path || e.dataTransfer?.getData("text/plain");
-            if (path && this.w.plate_path) this.setPlatePath(String(path).trim());
-            else alert("AlphaPrime: could not get the file path from the drop. Use Browse file…");
+            const files = [...(e.dataTransfer?.files || [])];
+            const path = files[0]?.path || e.dataTransfer?.getData("text/plain");  // path: Electron only
+            if (!this.w.plate_path) return;
+            if (path && String(path).trim()) this.setPlatePath(String(path).trim());
+            else if (files.length) this.uploadPlateFiles(files);  // browsers hide the path: upload, as Browse does
+            else alert("AlphaPrime: could not get the file from the drop. Use Browse file…");
         });
         this.promptBox = el("input", "sm-input");
         this.promptBox.placeholder = "person, dog, bike…";
@@ -883,18 +886,23 @@ class Picker {
         }
         const input = el("input"); input.type = "file"; input.multiple = true;
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
-        input.onchange = async () => {
-            const files = [...(input.files || [])]; if (!files.length) return;
-            if (files[0].path) return this.setPlatePath(files[0].path);
-            const fd = new FormData();
-            for (const f of files) fd.append("file", f);
-            try {
-                const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
-                if (!data.path) throw new Error(data.error || "the server returned no path");
-                await this.setPlatePath(data.path);  // auto-loads, same as the native dialog path
-            } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
-        };
+        input.onchange = () => this.uploadPlateFiles([...(input.files || [])]);
         input.click();
+    }
+
+    /** Files picked in the browser (Browse fallback, or dropped on the viewer): the path is hidden, so upload them
+     *  to the server (one hashed folder, so a multi-selected sequence still patternizes) and load from there. */
+    async uploadPlateFiles(files) {
+        if (!files.length) return;
+        if (files[0].path) return this.setPlatePath(files[0].path);
+        const fd = new FormData();
+        for (const f of files) fd.append("file", f);
+        try {
+            const res = await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.path) throw new Error(data.error || `the server answered ${res.status}`);
+            await this.setPlatePath(data.path);  // auto-loads, same as the native dialog path
+        } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
     }
 
     /** Load (or reload) the plate proxy. `auto` = the restart recovery in seek(): no alert on failure
@@ -1824,7 +1832,11 @@ class Picker {
     // ------------------------------------------------------------ drawing
     render() {
         const c = this.canvas, dpr = window.devicePixelRatio || 1;
-        c.width = Math.max(1, c.clientWidth * dpr); c.height = Math.max(1, c.clientHeight * dpr);
+        // Assigning width/height reallocates the backing store even when unchanged: only on a real resize
+        // (render() runs on every scrub step, hover change and playback frame).
+        const cw = Math.max(1, Math.round(c.clientWidth * dpr)), ch = Math.max(1, Math.round(c.clientHeight * dpr));
+        if (c.width !== cw) c.width = cw;
+        if (c.height !== ch) c.height = ch;
         const g = c.getContext("2d");
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, c.clientWidth, c.clientHeight);

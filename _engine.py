@@ -147,8 +147,9 @@ def isolate_frame(rgb, tgt, others, grow=6, blur=6.0):
     if paint.max() <= 0.02:
         return rgb
     hole = ((paint > 0.02) | (tgt > 0.02)).astype(np.uint8)
-    small = cv2.resize(rgb.astype(np.uint8), (w // 4, h // 4), interpolation=cv2.INTER_AREA)
-    small_hole = cv2.dilate(cv2.resize(hole, (w // 4, h // 4), interpolation=cv2.INTER_NEAREST), np.ones((3, 3), np.uint8))
+    sw, sh = max(1, w // 4), max(1, h // 4)  # a plate under 4 px on a side would give a 0-sized resize
+    small = cv2.resize(rgb.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_AREA)
+    small_hole = cv2.dilate(cv2.resize(hole, (sw, sh), interpolation=cv2.INTER_NEAREST), np.ones((3, 3), np.uint8))
     filled = cv2.inpaint(small, small_hole, 8, cv2.INPAINT_TELEA)
     src = cv2.GaussianBlur(cv2.resize(filled, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32), (0, 0), blur)
     return rgb * (1 - paint[..., None]) + src * paint[..., None]

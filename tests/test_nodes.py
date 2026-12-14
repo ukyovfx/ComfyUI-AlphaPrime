@@ -620,6 +620,17 @@ def test_empty_filename_prefix_is_rejected_before_queueing(pack):
     assert "filename_prefix" in str(msg)
 
 
+def test_report_tokens_cannot_carry_path_characters(pack):
+    assert pack.I._safe_token("../x/y\\z") == "xyz"
+    assert pack.I._safe_token(None) == "" and pack.I._safe_token("ab12_-") == "ab12_-"
+
+
+def test_load_plate_sequence_rejects_an_empty_path(pack):
+    seq = sys.modules["cpa_pack.sequence"].LoadPlateSequence
+    assert "empty" in str(seq.validate_inputs(path="  "))
+    assert "empty" in str(seq.validate_inputs(path='""'))
+
+
 # ------------------------------------------------------------------ output paths stay under ComfyUI/output
 
 @pytest.mark.parametrize("prefix", ["../escape", "a/../../escape"])

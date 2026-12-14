@@ -70,7 +70,7 @@ if folder_paths is not None:
                     root.destroy()
 
             try:
-                path = await _aio.get_event_loop().run_in_executor(None, _dialog)
+                path = await _aio.get_running_loop().run_in_executor(None, _dialog)
             except Exception as _e:
                 return _web.json_response({"error": f"native dialog unavailable: {_e}"}, status=501)
             if not path:
@@ -85,9 +85,8 @@ if folder_paths is not None:
             # their names inside one hashed subfolder, so a multi-selected sequence still
             # patternizes to #### via seqinfo scanning that folder.
             reader = await request.multipart()
-            import hashlib as _hl, time as _t
-            dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime",
-                                    _hl.sha1(str(_t.time()).encode()).hexdigest()[:8])
+            import uuid as _uuid
+            dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime", _uuid.uuid4().hex[:8])
             paths = []
             while True:
                 field = await reader.next()
@@ -96,6 +95,8 @@ if folder_paths is not None:
                 if not getattr(field, "filename", None):
                     continue
                 name = os.path.basename(field.filename.replace("\\", "/"))
+                if name in ("", ".", ".."):  # a name like "a/" or ".." would resolve to the folder itself
+                    continue
                 os.makedirs(dest_dir, exist_ok=True)
                 dest = os.path.join(dest_dir, name)
                 with open(dest, "wb") as f:
@@ -161,7 +162,11 @@ if folder_paths is not None:
             if not prefix:
                 return _web.json_response({"output_dir": base, "folder": "", "error": "empty prefix"})
             folder = os.path.realpath(os.path.join(base, prefix))
-            if os.path.commonpath([base, folder]) != base:
+            try:
+                inside = os.path.commonpath([base, folder]) == base
+            except ValueError:  # Windows: a prefix on another drive ("D:/x") has no common path with base
+                inside = False
+            if not inside:
                 return _web.json_response({"output_dir": base, "folder": "",
                                            "error": "prefix points outside the ComfyUI output folder"})
             return _web.json_response({"output_dir": base, "folder": folder,
