@@ -149,3 +149,22 @@ if folder_paths is not None:
                                        "last": max(nums) if nums else fallback, "count": len(nums)})
     except Exception as _e:
         print(f"[AlphaPrime] seqinfo route unavailable: {_e}")
+
+    try:
+        @PromptServer.instance.routes.get("/alphaprime/outputinfo")
+        async def _ap_outputinfo(request):
+            # Absolute save folder for a filename_prefix, so the Render screen can always show
+            # where files will land (ComfyUI/output/<prefix>) instead of a bare relative prefix.
+            # Read-only: never creates the folder; a prefix escaping output is reported, not resolved.
+            prefix = (request.query.get("prefix") or "").strip()
+            base = os.path.realpath(folder_paths.get_output_directory())
+            if not prefix:
+                return _web.json_response({"output_dir": base, "folder": "", "error": "empty prefix"})
+            folder = os.path.realpath(os.path.join(base, prefix))
+            if os.path.commonpath([base, folder]) != base:
+                return _web.json_response({"output_dir": base, "folder": "",
+                                           "error": "prefix points outside the ComfyUI output folder"})
+            return _web.json_response({"output_dir": base, "folder": folder,
+                                       "exists": os.path.isdir(folder)})
+    except Exception as _e:
+        print(f"[AlphaPrime] outputinfo route unavailable: {_e}")

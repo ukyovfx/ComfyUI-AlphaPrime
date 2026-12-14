@@ -1,9 +1,11 @@
 /**
  * AlphaPrime: picker + result viewer + About panel.
  *
- * Three screens, one viewer: 1 Plate (load/drop the plate), 2 Subject (pick/cut/add), 3 Render (preset, output).
+ * Three screens, one viewer: 1 Plate (load/drop the plate), 2 Subject (pick/cut/add), 3 Render (result).
  * The viewer is the panel: it flexes to fill the node, the plate letterboxes inside it, and everything else is
- * one header row, one state line, a scrubber and a mode-dependent action row.
+ * one header row, one state line, a scrubber and an action row. Output settings (folder, format, save location)
+ * and Preview/Render are visible on every screen; the Pick/Result tabs (and result playback) are reachable
+ * from every screen once something has rendered.
  *
  * Picker: scrub the plate, type what to find ("person", "dog, bike"...), Find (SAM3 text detection on this
  * frame, capped at MAX_DETECTIONS matches), click a subject = target (other detections near it are excluded automatically),
@@ -18,7 +20,7 @@ const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
 const VERSION = "0.3.1";
-const ADVANCED = ["quality", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
+const ADVANCED = ["quality", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
     "native_edges", "edge_colour", "track_backward", "selection_cap"];
@@ -60,6 +62,13 @@ const css = `
 .sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sm-outpanel{display:flex;flex-direction:column;gap:4px;border:1px solid ${BRAND.line};border-radius:8px;padding:7px 9px;background:${BRAND.navy}}
+.sm-outrow{display:flex;align-items:center;gap:8px}
+.sm-outlabel{flex:0 0 auto;font:600 11px/1 ${SANS};color:${BRAND.muted}}
+.sm-outbox{flex:1;min-width:0;height:30px;box-sizing:border-box;border:1px solid ${BRAND.line};border-radius:8px;background:${BRAND.navy2}}
+.sm-outbox:focus-within{border-color:${BRAND.amber}}
+.sm-outdir{font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.sm-outdir b{color:${BRAND.text};font-weight:600}
 .sm-ov-tl,.sm-ov-tr{position:absolute;top:10px;z-index:2}.sm-ov-tl{left:10px}.sm-ov-tr{right:10px}
 .sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty.bar .sm-empty-text{display:none}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
 .sm-empty-title{font:700 16px/1.2 ${SANS};color:${BRAND.text}}
@@ -394,7 +403,8 @@ class Picker {
         injectCss();
         const root = el("div", "sm-root");
 
-        // Stepper modes: Plate = load/change the plate, Subject = pick/add/cut, Render = output settings.
+        // Stepper modes: Plate = load/change the plate, Subject = pick/add/cut, Render = the result.
+        // Output settings and Preview/Render sit below the viewer on every screen (always visible).
         // Each mode shows only its own controls; the viewer stays one canvas underneath.
         this.stateText = el("span", "sm-state-text");
         const stateLine = el("div", "sm-state");
@@ -474,7 +484,7 @@ class Picker {
         this.clearBtn.onclick = () => {
             // view = the loaded plate: without it a saved workflow reopens with no plate and the next Load can't tell it changed
             this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, view: this.picks.view,
-                           layerNames: this.picks.layerNames, span: this.picks.span };
+                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut };
             this.parts = {};
             this.writePicks(); this.render();
         };
@@ -486,12 +496,29 @@ class Picker {
         this.previewBtn.onclick = () => this.queue(true);
         this.runBtn = btn("primary main", "run", "Render");
         this.runBtn.onclick = () => this.queue(false);
+        // Output settings are always on the Render screen (not buried in Advanced): where it saves,
+        // in what format, and where the last render actually went (kept in picks, survives reload).
         this.outBox = el("input", "sm-input sm-out");
-        this.outBox.placeholder = "output (e.g. alphaprime/shot)";
-        this.outBox.title = "Output path prefix under ComfyUI/output";
+        this.outBox.placeholder = "output folder (e.g. alphaprime/shot)";
+        this.outBox.title = "Output folder under ComfyUI/output (alpha_##### files are written inside it)";
         this.outBox.value = this.w.filename_prefix?.value || "";
         for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
-        this.outBox.addEventListener("change", () => { if (this.w.filename_prefix) this.w.filename_prefix.value = this.outBox.value; });
+        this.outBox.addEventListener("input", () => {
+            if (this.w.filename_prefix) this.w.filename_prefix.value = this.outBox.value;
+            this.syncOutput();
+        });
+        this.formatSel = el("select", "sm-select");
+        this.formatSel.title = "Matte format: png16 = 16-bit PNG · exr = half-float EXR";
+        for (const v of ["png16", "exr"]) { const o = el("option", null, v); o.value = v; this.formatSel.append(o); }
+        for (const ev of ["pointerdown", "mousedown"]) this.formatSel.addEventListener(ev, (e) => e.stopPropagation());
+        this.formatSel.onchange = () => { if (this.w.format) this.w.format.value = this.formatSel.value; this.syncOutput(); };
+        const outRow = el("div", "sm-outrow");
+        const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
+        outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.formatSel);
+        this.outDir = el("div", "sm-outdir");
+        this.lastOut = el("div", "sm-outdir");
+        this.outPanel = el("div", "sm-outpanel");
+        this.outPanel.append(outRow, this.outDir, this.lastOut);
         this.actions = el("div", "sm-actions");
         // Preset select lives on the Render screen: it is a quality/output choice, not part of picking.
         const sel = el("select", "sm-select"); this.presetSel = sel;
@@ -507,7 +534,7 @@ class Picker {
                 this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
             this.syncQuality();
         };
-        this.actions.append(this.clearBtn, this.newBtn, sel, this.outBox, el("span", "sm-sp"), this.previewBtn, this.runBtn);
+        this.actions.append(this.clearBtn, this.newBtn, sel, el("span", "sm-sp"), this.previewBtn, this.runBtn);
 
         const view = this.view = el("div", "sm-view");
         this.canvas = el("canvas");
@@ -571,7 +598,7 @@ class Picker {
         this.scrub.append(this.transport, this.slider, this.frameLabel, this.markers, this.spanBtns);
 
         this.qc = el("div", "sm-qc");
-        this.qc.hidden = true;  // QC badges live behind the Advanced toggle: the default view stays quiet
+        this.qc.hidden = true;  // syncUI shows it with the result (it describes the last render)
         const chip = el("button", "sm-file warn"); chip.type = "button"; this.fileChip = chip;
         chip.onclick = () => {  // plate name = change plate (images input wins when connected: then it reloads)
             const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
@@ -579,7 +606,7 @@ class Picker {
         };
         for (const ev of ["pointerdown", "mousedown"]) chip.addEventListener(ev, (e) => e.stopPropagation());
         headerRow.append(chip, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
-        root.append(headerRow, stateLine, view, this.layers, this.scrub, this.qc, this.actions, aboutPanel());
+        root.append(headerRow, stateLine, view, this.layers, this.scrub, this.qc, this.outPanel, this.actions, aboutPanel());
 
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
@@ -592,7 +619,8 @@ class Picker {
 
         HIDDEN.forEach((n) => hideWidget(this.w[n]));
         ADVANCED.forEach((n) => hideWidget(this.w[n]));
-        hideWidget(this.w.filename_prefix);  // shown as outBox near Render instead
+        hideWidget(this.w.filename_prefix);  // shown as outBox in the Render output panel instead
+        hideWidget(this.w.format);  // shown as the format select next to it
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -892,7 +920,7 @@ class Picker {
                 this.picks.view = info;
                 if (changed) {
                     // New plate: old picks/detections/layers belong to the previous clip — clear them all.
-                    this.picks = { cuts: [], adds: [], others: [], view: info };
+                    this.picks = { cuts: [], adds: [], others: [], view: info, lastOut: this.picks.lastOut };
                     this.subjects = []; this.parts = {}; this.frameSubjects = {};
                     this.result = null; this.frame = 0;
                     if (this.promptBox) this.promptBox.value = "";
@@ -944,7 +972,6 @@ class Picker {
     toggleAdvanced() {
         const show = !!this.w[ADVANCED[0]]?.sm_hidden;
         ADVANCED.forEach((n) => (show ? showWidget : hideWidget)(this.w[n]));
-        this.qc.hidden = !show;  // the QC badges are advanced detail: they show with the advanced widgets
         if (!show) {  // collapse: shrink back instead of leaving a tall empty node
             const min = this.node.computeSize();
             this.node.setSize([this.node.size[0], min[1]]);
@@ -979,7 +1006,8 @@ class Picker {
                      `subject renders into ${next}.`)) return;
         w.value = next;
         this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt,
-                       view: this.picks.view, layerNames: this.picks.layerNames, span: this.picks.span };
+                       view: this.picks.view, layerNames: this.picks.layerNames, span: this.picks.span,
+                       lastOut: this.picks.lastOut };
         this.parts = {};
         this.result = null;
         this.pending = null;
@@ -989,6 +1017,43 @@ class Picker {
         this.render();
     }
 
+    /** Render output panel: prefix + format mirror the widgets; the save folder is resolved to an
+     *  absolute path by the server (fallback: ComfyUI/output/<prefix> before a restart adds the route).
+     *  The last saved folder comes from picks, so it is still there after reopening the workflow. */
+    syncOutput() {
+        if (!this.outPanel) return;
+        const prefix = String(this.w.filename_prefix?.value ?? "").trim();
+        if (document.activeElement !== this.outBox) this.outBox.value = this.w.filename_prefix?.value ?? "";
+        const fmt = String(this.w.format?.value ?? "png16");
+        if (this.formatSel.value !== fmt) this.formatSel.value = fmt;
+        const ext = fmt === "exr" ? "exr" : "png";
+        const show = (folder) => {
+            const text = prefix ? `Saves to: ${folder}  (alpha_#####.${ext})`
+                                : "Saves to: — type an output folder above (e.g. alphaprime/shot)";
+            if (this.outDir.textContent !== text) { this.outDir.textContent = text; this.outDir.title = text; }
+        };
+        show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
+        if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
+            clearTimeout(this._outTimer);
+            this._outTimer = setTimeout(async () => {
+                this._outFetching = true;
+                try {
+                    const r = await api.fetchApi(`/alphaprime/outputinfo?prefix=${encodeURIComponent(prefix)}`);
+                    const d = r.ok ? await r.json() : null;
+                    if (d?.folder) { this._outFolder = { prefix, folder: d.folder }; this.syncOutput(); }
+                } catch { /* route missing until restart: the ComfyUI/output/<prefix> fallback stays */ }
+                this._outFetching = false;
+            }, 250);
+        }
+        const last = this.picks.lastOut;
+        this.lastOut.hidden = !last?.dir;
+        if (last?.dir) {
+            const text = `Last saved: ${last.dir}` +
+                (last.format ? `  (${last.format}${last.frames ? `, frames ${last.first}–${last.first + last.frames - 1}` : ""})` : "");
+            if (this.lastOut.textContent !== text) { this.lastOut.textContent = text; this.lastOut.title = text; }
+        }
+    }
+
     goMode(m) {
         if (m === "plate") this.stopPlay();  // scrub/transport are hidden there; don't play blind
         this.mode = m;
@@ -996,7 +1061,8 @@ class Picker {
         this.render();
     }
 
-    /** Stepper modes: each shows only its controls (Plate=load, Subject=pick/cut, Render=output). */
+    /** Stepper modes: Plate=load, Subject=pick/cut, Render=result. Output/Preview/Render and the
+     *  Pick/Result tabs are shown by syncUI on every screen; the mode only swaps the pick tools. */
     syncUI() {
         // info alone means a plate is loaded: this.img is only the temp proxy preview, which is gone after a
         // ComfyUI restart (seek fails) while info/picks survive in the workflow. Gating on img made a loaded
@@ -1025,7 +1091,8 @@ class Picker {
             b.classList.toggle("on", k === mode);
             b.classList.toggle("done", (k === "plate" && plate) || (k === "subject" && subject) || (k === "render" && result));
         }
-        this.emptyCard.hidden = mode !== "plate" || this.tab === "result";
+        // The Plate screen always shows its own card/bar, whatever tab is selected: it is about the plate.
+        this.emptyCard.hidden = mode !== "plate";
         // Loaded plate: only a bottom bar over the image, never the full Change-plate card.
         this.emptyCard.classList.toggle("bar", plate);
         this.emptyTitle.textContent = plate ? "Change plate" : "Drop plate here";
@@ -1036,22 +1103,22 @@ class Picker {
             : "Drop a video or image here, click the plate name above to Browse, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
         this.findEl.hidden = !plate || this.tab !== "pick" || mode !== "subject";
-        this.tabs.hidden = !result;
+        this.tabs.hidden = !result;  // Pick/Result tabs on every screen: the result stays reachable for playback
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
         this.scrub.hidden = !this.info || mode === "plate";
         this.layers.hidden = mode !== "subject";
-        this.actions.hidden = !plate || mode === "plate";
-        this.tabs.hidden = this.tabs.hidden || mode !== "render";
-        // Subject screen = pick/cut tools only; Render screen = output path + Preview/Render only.
-        this.previewBtn.hidden = this.runBtn.hidden = this.outBox.hidden = mode !== "render";
-        if (this.presetSel) this.presetSel.hidden = mode !== "render";
+        this.qc.hidden = !result;  // the QC badges describe the last result: they show with it, not behind Advanced
+        this.actions.hidden = !plate;
+        // Output settings (folder, format, save location) and Preview/Render are always visible, on every
+        // screen: picking and output are one flow, not a mode switch. Clear picks stays a Subject tool.
+        this.previewBtn.hidden = this.runBtn.hidden = false;
+        this.outPanel.hidden = false;
+        this.syncOutput();
+        if (this.presetSel) this.presetSel.hidden = false;
         this.clearBtn.hidden = mode !== "subject" || (!subject && !this.picks.cuts.length && !this.picks.adds.length);
-        this.newBtn.hidden = mode !== "render" || !result;  // once a subject has rendered
+        this.newBtn.hidden = !result;  // once a subject has rendered
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
-        // The output path box mirrors the widget (a reopened workflow / New subject / layer export set it elsewhere);
-        // not while it is being typed in.
-        if (this.w.filename_prefix && document.activeElement !== this.outBox) this.outBox.value = this.w.filename_prefix.value ?? "";
     }
 
     // ------------------------------------------------------------ data
@@ -1371,7 +1438,7 @@ class Picker {
             others.push(o);
         }
         return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames,
-                 span: old.span, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
+                 span: old.span, lastOut: old.lastOut, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1955,6 +2022,10 @@ class Picker {
     showResult(output) {
         const info = output?.pro_alpha?.[0];
         if (!info) return;
+        if (info.out_dir) {  // remember where it went: shown on the Render screen even after a reload
+            const last = { dir: info.out_dir, format: info.format, first: info.first_frame, frames: info.frames };
+            if (JSON.stringify(this.picks.lastOut) !== JSON.stringify(last)) { this.picks.lastOut = last; this.writePicks(); }
+        }
         // Final reports first, when the matte is saved. With edge colour on, EdgeColour then runs for minutes on the
         // CPU and reports again (its report has edge_colour): until then say it is still working, not a finished result.
         if (info.edge_colour == null && (this.w.edge_colour?.value ?? "off") !== "off") {
