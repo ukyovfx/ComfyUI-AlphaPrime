@@ -59,11 +59,11 @@ const css = `
 .sm-dlg-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid ${BRAND.line}}
 .sm-root [hidden]{display:none!important}.sm-sp{flex:1 1 0;min-width:0}
 .sm-state{display:flex;align-items:center;gap:8px;min-height:30px}
-.sm-stepper{display:inline-flex;gap:2px;background:#0a0a0a;border:1px solid #3a3a3a;border-radius:8px;padding:2px}
-.sm-stepper button{border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#b8b8b8}
+.sm-stepper{display:inline-flex;flex:0 0 auto;gap:2px;background:#0a0a0a;border:1px solid #3a3a3a;border-radius:8px;padding:2px}
+.sm-stepper button{flex:0 0 auto;white-space:nowrap;border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#b8b8b8}
 .sm-stepper button:hover{color:#f5f5f5}.sm-stepper button.on{background:#ff7a1a;color:#0a0a0a}
 .sm-stepper button.done{color:#5dd39e}
-.sm-state-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 ${MONO};color:#cfcfcf}
+.sm-state-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 ${MONO};color:#cfcfcf}
 .sm-file{cursor:pointer}.sm-file:hover{border-color:${BRAND.amber}}
 .sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
