@@ -1200,7 +1200,7 @@ class Picker {
             : this.picks.stale ? "⚠ The plate changed (crop/resize/new clip) after picking: Load plate, then pick again."
             : !this.info ? "Connect the plate to 'images', then click Load plate."
             : !this.picks.target && !d ? "Step 2: click the subject you want to matte. Hard to click? Type it in Find (top right)."
-            : !this.picks.target ? `Detections live on frame ${this.num(d.frame)}. Click the one you want there, or click anything on this frame.`
+            : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
             : !onDetect && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
             : !this.picks.target ? "Click a detection, or anything else, to matte it. Other detections are excluded."
             : "Fix the pick: Alt-click cuts a part, Shift-click adds one (the glass, the table), Ctrl-click removes. Then Preview.";
