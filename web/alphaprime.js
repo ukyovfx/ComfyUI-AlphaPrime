@@ -55,12 +55,11 @@ const css = `
 .sm-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .sm-root [hidden]{display:none!important}
 .sm-sp{flex:1 1 0;min-width:0}
-.sm-stepper{display:flex;align-items:center;gap:8px;min-height:30px}
-.sm-st{display:flex;align-items:center;gap:7px;font:600 12.5px/1 ${SANS};color:${BRAND.muted};white-space:nowrap;background:none;border:0;padding:4px 2px;cursor:pointer}.sm-st:hover{color:${BRAND.text}}.sm-st:focus-visible{outline:2px solid ${BRAND.purple};outline-offset:2px;border-radius:6px}
-.sm-st-dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;box-sizing:border-box;border:1.5px solid ${BRAND.line};font:700 10.5px/1 ${SANS};color:${BRAND.muted}}
-.sm-st.now{color:${BRAND.text}}.sm-st.now .sm-st-dot{background:${BRAND.purple};border-color:${BRAND.purple};color:${BRAND.navy}}
-.sm-st.done .sm-st-dot{border-color:${BRAND.good};color:${BRAND.good};font-size:0}.sm-st.done .sm-st-dot::before{content:"✓";font-size:12px}
-.sm-st-line{flex:0 1 40px;min-width:12px;height:0;border-top:1.5px solid ${BRAND.line}}
+.sm-state{display:flex;align-items:center;gap:8px;min-height:30px}
+.sm-state-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px/1.4 ${MONO};color:${BRAND.muted}}
+.sm-file{cursor:pointer}.sm-file:hover{border-color:${BRAND.amber}}
+.sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
+.sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sm-ov-tl,.sm-ov-tr{position:absolute;top:10px;z-index:2}.sm-ov-tl{left:10px}.sm-ov-tr{right:10px}
 .sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
@@ -383,28 +382,17 @@ class Picker {
         injectCss();
         const root = el("div", "sm-root");
 
-        // Guided layout: a first-time user sees only the next action. Step tracker on top (Plate > Subject > Render),
-        // the viewer explains the current step (big Load plate button when empty, "click the subject" after), and
-        // one action bar at the bottom. Pick/Result and the search box appear only when they make sense (syncUI).
-        this.steps = {};
-        const stepper = el("div", "sm-stepper");
-        [["plate", "Plate"], ["subject", "Subject"], ["render", "Render"]].forEach(([k, label], i) => {
-            if (i) stepper.append(el("i", "sm-st-line"));
-            const s = el("button", "sm-st");
-            s.type = "button";
-            s.title = `Go to ${label}`;
-            s.append(el("span", "sm-st-dot", String(i + 1)), el("span", null, label));
-            s.onclick = () => this.goStep(k);
-            for (const ev of ["pointerdown", "mousedown"]) s.addEventListener(ev, (e) => e.stopPropagation());
-            this.steps[k] = s;
-            stepper.append(s);
-        });
+        // One viewer, always: plate -> pick -> (Preview) -> Render is a loop, not a wizard, so there is no
+        // stepper. A single state line says where things stand; the plate name itself is the change-plate
+        // button (click it to load a different clip), Preview is small/optional, Render is the main action.
+        this.stateText = el("span", "sm-state-text");
+        const stateLine = el("div", "sm-state");
         this.reloadBtn = btn("quiet icon", "reload", "");
         this.reloadBtn.title = "Load the plate again (after changing the clip, crop or resize upstream)";
         this.reloadBtn.onclick = () => this.loadPlate();
         this.advBtn = btn("quiet", "tune", "Advanced");
         this.advBtn.onclick = () => this.toggleAdvanced();
-        stepper.append(el("span", "sm-sp"), this.reloadBtn, this.advBtn);
+        stateLine.append(this.stateText, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
 
         this.tabs = el("div", "sm-seg sm-ov-tl");
         for (const [k, label] of [["pick", "Pick"], ["result", "Result"]]) {
@@ -460,9 +448,9 @@ class Picker {
         this.newBtn.title = "Done with this subject? Keeps its files, clears the picks, and renders the next subject " +
             "(another person on the same plate) into its own folder (filename_prefix _2, _3...)";
         this.newBtn.onclick = () => this.newSubject();
-        this.previewBtn = btn("", "preview", "Preview");
+        this.previewBtn = btn("small quiet", "preview", "Preview 49f");
         this.previewBtn.onclick = () => this.queue(true);
-        this.runBtn = btn("", "run", "Render full shot");
+        this.runBtn = btn("primary main", "run", "Render");
         this.runBtn.onclick = () => this.queue(false);
         this.outBox = el("input", "sm-input sm-out");
         this.outBox.placeholder = "output (e.g. alphaprime/shot)";
@@ -471,7 +459,7 @@ class Picker {
         for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
         this.outBox.addEventListener("change", () => { if (this.w.filename_prefix) this.w.filename_prefix.value = this.outBox.value; });
         this.actions = el("div", "sm-actions");
-        this.actions.append(this.clearBtn, this.newBtn, this.outBox, el("span", "sm-sp"), this.runBtn, this.previewBtn);
+        this.actions.append(this.clearBtn, this.newBtn, this.outBox, el("span", "sm-sp"), this.previewBtn, this.runBtn);
 
         const view = el("div", "sm-view");
         this.canvas = el("canvas");
@@ -527,7 +515,12 @@ class Picker {
         this.qc = el("div", "sm-qc");
         this.qc.hidden = true;  // QC badges live behind the Advanced toggle: the default view stays quiet
         const preset = el("div", "sm-preset");
-        const chip = el("span", "sm-file warn"); this.fileChip = chip;
+        const chip = el("button", "sm-file warn"); chip.type = "button"; this.fileChip = chip;
+        chip.onclick = () => {  // plate name = change plate (images input wins when connected: then it reloads)
+            const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
+            if (linked) this.loadPlate(); else this.browsePlate();
+        };
+        for (const ev of ["pointerdown", "mousedown"]) chip.addEventListener(ev, (e) => e.stopPropagation());
         const sel = el("select", "sm-select"); this.presetSel = sel;
         sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
         for (const [v, t] of [["fast", "Preset: Best"], ["best", "Preset: Prime"]]) {
@@ -542,7 +535,7 @@ class Picker {
             this.syncQuality();
         };
         preset.append(chip, el("span", "sm-sp"), sel);
-        root.append(preset, stepper, view, this.layers, this.scrub, this.status, this.qc, this.actions, aboutPanel());
+        root.append(preset, stateLine, view, this.layers, this.scrub, this.status, this.qc, this.actions, aboutPanel());
 
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
@@ -610,15 +603,15 @@ class Picker {
             text = `${base(path)} · not loaded`;
         } else if (linked) {
             text = "images connected · not loaded";
-            title = "Click Load plate to show it here";
+            title = "images input is connected. Click to load/reload the plate.";
         } else {
             text = "no plate";
-            title = "Drop a file, Browse, or connect 'images'";
+            title = "Click to choose a plate file, drop one on the viewer, or connect 'images'";
         }
         const dot = el("span", "sm-dot"); dot.style.background = state === "ok" ? BRAND.good : BRAND.amber;
         c.replaceChildren(dot, el("span", null, text));
         c.className = `sm-file ${state}`;
-        c.title = title;
+        c.title = (title ? title + "\n" : "") + (linked ? "Click: reload plate" : "Click: change plate");
     }
 
     /** Overlap (v13) replaces the quality setting. Every control stays VISIBLE (hidden ones get missed) and is
@@ -651,7 +644,7 @@ class Picker {
             : "Matte every frame from the pick frame to the end and save the files";
         this.previewBtn.title = `Matte 49 frames from the ${everyone ? "scrubber" : "pick"} frame (a few minutes) to check the edges first`;
         this.syncPreset();
-        if (this.steps) this.syncUI();  // "matte everyone" needs no subject: enables Preview / Render
+        if (this.stateText) this.syncUI();  // "matte everyone" needs no subject: enables Preview / Render
         this.fitNode();
     }
 
@@ -753,7 +746,7 @@ class Picker {
             }
             this.writePicks();
             this.slider.max = info.frames - 1;
-            this.tab = "pick"; this.stepOverride = null;
+            this.tab = "pick";
             this.seek(Math.min(this.frame, info.frames - 1));
         } catch (e) {
             alert(`${TITLE}: could not load the plate\n${e.message}`);
@@ -859,31 +852,29 @@ class Picker {
         this.render();
     }
 
-    /** Stepper navigation: jump back to change the plate, re-pick the subject, or view/run the render. */
-    goStep(k) {
-        this.stepOverride = k;
-        if (k === "render" && this.result) this.tab = "result";
-        else this.tab = "pick";
-        if (k === "subject" && this.picks.target) this.seek(this.picks.target.frame);
-        else this.render();
-    }
-
-    /** Show only what the current step needs (first-time users see one next action, never the whole toolbar). */
+    /** One viewer, one state line: show what the current state needs, never a step sequence. */
     syncUI() {
         // info alone means a plate is loaded: this.img is only the temp proxy preview, which is gone after a
         // ComfyUI restart (seek fails) while info/picks survive in the workflow. Gating on img made a loaded
         // plate fall back to the full "Drop plate here" card over a black canvas.
         const plate = !!this.info, subject = !!this.picks.target || this.everyone(), result = !!this.result;
-        const now = this.stepOverride || (!plate ? "plate" : !subject ? "subject" : "render");
-        const order = ["plate", "subject", "render"];
-        for (const [k, s] of Object.entries(this.steps)) {
-            const done = k === "plate" ? plate : k === "subject" ? subject : result;
-            s.classList.toggle("done", done && order.indexOf(k) < order.indexOf(now));
-            s.classList.toggle("now", k === now);
-        }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
-        // Never show the empty/drop card once a plate is loaded (info set), whatever step/tab/img state:
-        // changing the plate goes through the plate field + reload button in the stepper.
+        // State line: subject / render range / result, in one glance.
+        const sp = this.picks.span;
+        const range = sp ? `frames ${this.num(sp.in)}–${this.num(sp.out)}`
+            : plate ? `frames ${this.num(0)}–${this.num(this.info.frames - 1)} (all)` : "";
+        const who = this.everyone() ? "everyone"
+            : this.picks.target ? (this.picks.target.box ? `target #${this.picks.target.id + 1}` : "target: clicked object")
+            : "no subject yet";
+        this.stateText.textContent = plate
+            ? [who, range, result ? "result ready" : null].filter(Boolean).join("  ·  ")
+            : "no plate — click the plate name above, drop a file, or connect 'images'";
+        // Render is always the main action and names its range; Preview stays small and optional.
+        this.runBtn.label.textContent = plate ? `Render ${sp ? `${this.num(sp.in)}–${this.num(sp.out)}` : "all"}` : "Render";
+        this.previewBtn.classList.remove("primary");
+        this.runBtn.classList.add("primary");
+        // Never show the empty/drop card once a plate is loaded (info set), whatever tab/img state:
+        // changing the plate is the plate-name click (Browse) or the reload button.
         this.emptyCard.hidden = plate || this.tab === "result";
         this.emptyCard.classList.remove("bar");
         this.emptyTitle.textContent = "Drop plate here";
@@ -891,9 +882,9 @@ class Picker {
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
             : hasPath ? "Plate file is set. Click Load plate to show it here."
-            : "Drop a video or image here, Browse for a file, or connect a video to the 'images' input.";
+            : "Drop a video or image here, click the plate name above to Browse, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
-        this.findEl.hidden = !plate || this.tab !== "pick" || now === "plate";
+        this.findEl.hidden = !plate || this.tab !== "pick";
         this.tabs.hidden = !result;
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
@@ -902,10 +893,6 @@ class Picker {
         this.clearBtn.hidden = !subject && !this.picks.cuts.length && !this.picks.adds.length;
         this.newBtn.hidden = !result;  // once a subject has rendered
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
-        // Preview first; once a preview has rendered, the full shot becomes the main action.
-        const previewed = result && /_preview$/.test(this.result.info.out_dir || "");
-        this.previewBtn.classList.toggle("primary", !previewed);
-        this.runBtn.classList.toggle("primary", previewed);
     }
 
     // ------------------------------------------------------------ data
@@ -1135,7 +1122,7 @@ class Picker {
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
             this.subjects = subjects;
             this.writePicks();
-            this.tab = "pick"; this.stepOverride = null;
+            this.tab = "pick";
             this.render();
         } catch (e) {
             alert(`${TITLE}: detection failed\n${e.message}`);
@@ -1350,7 +1337,6 @@ class Picker {
     selectSubject(t, subs, frame = this.frame) {
         // frame: where `subs` were detected. A chip shown from the nearest stored set must prompt SAM3 on THAT frame
         // (its boxes are only valid there); the scrubber may be elsewhere.
-        this.stepOverride = null;
         this.picks.target = { id: t.id, frame, box: t.box };
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
@@ -1421,7 +1407,6 @@ class Picker {
     /** Click anywhere that is not a detection: SAM3 segments that point and it becomes the target. */
     async pickPoint(x, y) {
         const token = Math.random().toString(36).slice(2, 10);
-        this.stepOverride = null;
         const t = { frame: this.frame, x, y, points: [[x, y]], neg: [], token };
         this.picks.target = t;
         this.picks.plate = this.info?.fingerprint;
@@ -1549,7 +1534,7 @@ class Picker {
             : this.picks.stale ? "⚠ The plate changed (crop/resize/new clip) after picking: Load plate, then pick again."
             : !this.info ? "Connect the plate to 'images', then click Load plate."
             : this.imgMissing ? "Plate is loaded, but its preview is gone (ComfyUI restart clears it). Click the reload icon next to Advanced to show it again."
-            : !this.picks.target && !d ? "Step 2: click the subject you want to matte. Hard to click? Type it in Find (top right)."
+            : !this.picks.target && !d ? "Click the subject you want to matte. Hard to click? Type it in Find (top right)."
             : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
             : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
             : !this.picks.target ? "Click a detection, or anything else, to matte it. Other detections are excluded."
@@ -1642,7 +1627,7 @@ class Picker {
         this.hint.textContent = inside
             ? `${range} · ${q.mode} · drag to wipe · ${key}` + (q.out_dir ? ` · saved: ${q.out_dir}` : "")
             : `Frame ${this.num(this.frame)} is outside this render (${range}). Showing the nearest rendered frame.` +
-              (kind === "preview" ? " Render full shot to do the rest." : "");
+              (kind === "preview" ? " Render to do the rest." : "");
     }
 
     showResult(output) {
