@@ -339,6 +339,10 @@ class Picker {
         this.info = null;          // plate proxy: {frames, width, height, fingerprint, subfolder, first_frame}
         this.frame = 0;
         this.img = null;           // current plate frame
+        this.imgMissing = false;   // temp proxy gone (ComfyUI restart): seek auto-reloads the plate once
+        this.plateLoad = null;     // in-flight loadPlate() promise (manual + auto share one)
+        this.autoReloadFor = null; // fingerprint|subfolder already auto-reloaded (no retry loop)
+        this.autoReloading = false;
         this.subjects = [];          // detections on picks.detect.frame: {id, box, area, mask, overlay}
         this.parts = {};           // token -> overlay
         this.result = null;        // {info, previews, view}
@@ -726,34 +730,60 @@ class Picker {
         input.click();
     }
 
-    async loadPlate() {
-        this.loadBtn.disabled = true;
-        this.loadBtn.label.textContent = "Loading…";
-        try {
-            const info = await this.helper((images, firstFrame) => ({
-                pp: { class_type: "AlphaPrime_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
-            }), "pp", "alphaprime_plate");
-            const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
-            this.info = info;
-            this.loadedSrc = this.plateSrc();
-            this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
-            this.picks.view = info;
-            if (changed && this.picks.target) {
-                this.picks.stale = true;  // plate changed (crop/resize/new clip) after picking
-            } else if (changed) {
-                this.picks = { cuts: [], adds: [], others: [], view: info };
-                this.subjects = []; this.parts = {}; this.frameSubjects = {};
+    /** Load (or reload) the plate proxy. `auto` = the restart recovery in seek(): no alert on failure
+     *  (opening a workflow must not pop one), the manual-reload hint stays instead, and the current
+     *  tab/frame/picks are kept. Concurrent calls share the one in-flight load. */
+    async loadPlate(auto = false) {
+        if (this.plateLoad) return this.plateLoad;
+        this.plateLoad = (async () => {
+            this.loadBtn.disabled = true;
+            this.loadBtn.label.textContent = "Loading…";
+            try {
+                const info = await this.helper((images, firstFrame) => ({
+                    pp: { class_type: "AlphaPrime_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
+                }), "pp", "alphaprime_plate");
+                const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
+                this.info = info;
+                this.loadedSrc = this.plateSrc();
+                this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
+                this.picks.view = info;
+                if (changed && this.picks.target) {
+                    this.picks.stale = true;  // plate changed (crop/resize/new clip) after picking
+                } else if (changed) {
+                    this.picks = { cuts: [], adds: [], others: [], view: info };
+                    this.subjects = []; this.parts = {}; this.frameSubjects = {};
+                }
+                this.writePicks();
+                this.slider.max = info.frames - 1;
+                if (!auto) this.tab = "pick";
+                await this.seek(Math.min(this.frame, info.frames - 1));
+            } catch (e) {
+                if (auto) { this.imgMissing = true; this.render(); }  // hint offers the manual reload
+                else alert(`${TITLE}: could not load the plate\n${e.message}`);
+            } finally {
+                this.loadBtn.disabled = false;
+                this.loadBtn.label.textContent = "Load plate";
             }
-            this.writePicks();
-            this.slider.max = info.frames - 1;
-            this.tab = "pick";
-            this.seek(Math.min(this.frame, info.frames - 1));
-        } catch (e) {
-            alert(`${TITLE}: could not load the plate\n${e.message}`);
-        } finally {
-            this.loadBtn.disabled = false;
-            this.loadBtn.label.textContent = "Load plate";
+        })();
+        try { return await this.plateLoad; } finally { this.plateLoad = null; }
+    }
+
+    /** Temp proxies are cleared on a ComfyUI restart while info/picks survive in the workflow: the first
+     *  failed seek regenerates them by itself instead of leaving a black viewer + manual reload. Once per
+     *  plate (autoReloadFor, reset by the next successful seek) so a plate that still cannot load — file
+     *  moved, upstream broken — falls back to the hint instead of looping helper jobs. */
+    autoReloadPlate() {
+        if (!this.info) return;
+        if (this.plateLoad) {  // a load is already running: re-check once it settles (autoReloadFor stops loops)
+            this.plateLoad.then(() => { if (this.imgMissing) this.autoReloadPlate(); });
+            return;
         }
+        const key = `${this.info.fingerprint || ""}|${this.info.subfolder || ""}`;
+        if (this.autoReloadFor === key) return;
+        this.autoReloadFor = key;
+        this.autoReloading = true;
+        this.render();
+        this.loadPlate(true).finally(() => { this.autoReloading = false; this.render(); });
     }
 
     /** Grow the node to fit its widgets; never shrink below the size the user dragged it to. */
@@ -947,12 +977,17 @@ class Picker {
             const want = this.frame;
             try {
                 const name = `f${String(want).padStart(5, "0")}.jpg`;
-                const im = await loadImage(api.apiURL(`/view?filename=${name}&subfolder=${encodeURIComponent(this.info.subfolder)}&type=temp`));
-                if (want === this.frame) { this.img = im; this.imgMissing = false; }
+                // After a restart the browser may hold the 404 for this URL: bust it only while missing,
+                // so normal scrubbing keeps the cache.
+                const bust = this.imgMissing ? `&r=${Date.now()}` : "";
+                const im = await loadImage(api.apiURL(`/view?filename=${name}&subfolder=${encodeURIComponent(this.info.subfolder)}&type=temp${bust}`));
+                if (want === this.frame) { this.img = im; this.imgMissing = false; this.autoReloadFor = null; }
             } catch (e) {
-                // Temp proxies are cleared on restart. Keep any previous frame instead of going black;
-                // render() shows the reload hint while imgMissing (info/picks are still valid).
+                if (want !== this.frame) return this.render();  // stale scrub step: the current frame's seek decides
+                // Temp proxies are cleared on restart. Keep any previous frame instead of going black and
+                // regenerate the proxies automatically (info/picks are still valid).
                 this.imgMissing = true;
+                this.autoReloadPlate();
             }
         }
         this.render();
@@ -1533,7 +1568,8 @@ class Picker {
         this.hint.textContent = warn ? `⚠ ${warn.warning}`
             : this.picks.stale ? "⚠ The plate changed (crop/resize/new clip) after picking: Load plate, then pick again."
             : !this.info ? "Connect the plate to 'images', then click Load plate."
-            : this.imgMissing ? "Plate is loaded, but its preview is gone (ComfyUI restart clears it). Click the reload icon next to Advanced to show it again."
+            : this.autoReloading ? "Reloading the plate preview… (ComfyUI restart clears it)"
+            : this.imgMissing ? "Plate preview could not be reloaded automatically. Click the reload icon next to Advanced to try again."
             : !this.picks.target && !d ? "Click the subject you want to matte. Hard to click? Type it in Find (top right)."
             : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
             : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
