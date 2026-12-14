@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-alphaprime"
 description = "One ComfyUI node: click a subject, get a generative-quality alpha with clean edges. SAM 3.1 + LTX-2.5, native 4K, EXR out."
-version = "0.3.0"
+version = "0.3.1"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = ["opencv-python-headless", "transformers", "huggingface_hub", "av"]
