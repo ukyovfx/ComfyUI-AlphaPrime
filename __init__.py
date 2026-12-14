@@ -113,23 +113,39 @@ if folder_paths is not None:
     try:
         @PromptServer.instance.routes.get("/alphaprime/seqinfo")
         async def _ap_seqinfo(request):
+            # Actual on-disk range of a sequence: one frame (muscat_0001.png), a ####/%04d
+            # pattern (muscat_####.png), or a folder. Load uses it to repair a stale
+            # plate_first/plate_last left over from the previous plate (e.g. 1001-1203 on a
+            # 1-100 plate), which used to fail with "no plate frames found".
             import re as _re
             path = request.query.get("path", "")
-            m = _re.search(r"(\d+)(\.(?:png|jpg|jpeg|exr|tif|tiff|webp))$", os.path.basename(path), _re.I)
+            exts = r"(?:png|jpg|jpeg|exr|tif|tiff|webp|bmp|dpx)"
+            if os.path.isdir(path):
+                nums = []
+                for n in os.listdir(path):
+                    mm = _re.search(r"(\d+)\." + exts + r"$", n, _re.I)
+                    if mm:
+                        nums.append(int(mm.group(1)))
+                return _web.json_response({"path": path, "first": min(nums) if nums else 0,
+                                           "last": max(nums) if nums else 0, "count": len(nums)})
+            base = os.path.basename(path)
+            m = _re.search(r"(\d+|#+|%0?\d*d)(\." + exts + r")$", base, _re.I)
             if not m:
-                return _web.json_response({"path": path, "first": 0, "last": 0})
-            digits, ext = m.group(1), m.group(2)
-            stem = os.path.basename(path)[:m.start(1)]
-            pattern = os.path.join(os.path.dirname(path), stem + "#" * len(digits) + ext)
+                return _web.json_response({"path": path, "first": 0, "last": 0, "count": 0})
+            token, ext = m.group(1), m.group(2)
+            stem = base[:m.start(1)]
+            pattern = path if not token.isdigit() else os.path.join(
+                os.path.dirname(path), stem + "#" * len(token) + ext)
             nums = []
             try:
                 for n in os.listdir(os.path.dirname(path) or "."):
-                    mm = _re.fullmatch(_re.escape(stem) + r"(\d+)" + _re.escape(ext), n)
+                    mm = _re.fullmatch(_re.escape(stem) + r"(\d+)" + _re.escape(ext), n, _re.I)
                     if mm:
                         nums.append(int(mm.group(1)))
             except OSError:
                 pass
-            return _web.json_response({"path": pattern, "first": min(nums) if nums else int(digits),
-                                       "last": max(nums) if nums else int(digits), "count": len(nums)})
+            fallback = int(token) if token.isdigit() else 0
+            return _web.json_response({"path": pattern, "first": min(nums) if nums else fallback,
+                                       "last": max(nums) if nums else fallback, "count": len(nums)})
     except Exception as _e:
         print(f"[AlphaPrime] seqinfo route unavailable: {_e}")

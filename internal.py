@@ -152,6 +152,18 @@ def _plate_spec(path):
     return p
 
 
+def _video_range(first, last, total):
+    """1-based [lo, hi] repaired against the actual frame count: a stale range from the previous
+    plate (disjoint or inverted) resets to the whole video; partial overlap clamps."""
+    lo = max(1, int(first or 1))
+    hi = int(last) if last else total
+    if total and (lo > total or (hi and hi < lo)):
+        print(f"[AlphaPrime] plate range {first or 1}-{last or 'end'} is outside the video "
+              f"({total} frames); using 1-{total}")
+        return 1, total
+    return lo, min(hi, total) if hi and total else hi
+
+
 def _video_frames(path, first, last):
     """uint8 [N,H,W,3] frames of a video's 1-based ordinal range [first, last] (0 = open end), decoded
     straight into one preallocated array: no frame list, no float32 copy (a 4K x 100 f plate is about
@@ -160,10 +172,7 @@ def _video_frames(path, first, last):
 
     with av.open(path) as c:
         total = int(c.streams.video[0].frames or 0)  # mp4/mov/mkv carry it; a few containers do not
-    lo = max(1, int(first or 1))
-    hi = int(last) if last else total
-    if hi and hi < lo:
-        raise ValueError(f"AlphaPrime: plate frame range {first}-{last} is empty")
+    lo, hi = _video_range(first, last, total)
     out, got, filled = None, [], 0
     with av.open(path) as c:
         for i, f in enumerate(c.decode(video=0), start=1):
@@ -189,11 +198,24 @@ def _video_frames(path, first, last):
     return out
 
 
+def _seq_range(files, first, last):
+    """Files inside [first, last] (0 = open end), repaired against the actual sequence: a stale
+    range from the previous plate (1001-1203 on a 1-100 plate) matches nothing, so fall back to
+    the whole plate instead of failing the load; partial overlap clamps by the filter itself."""
+    if not (first or last):
+        return files
+    inside = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
+    if inside:
+        return inside
+    nums = [f[0] for f in files if f[0] is not None]
+    print(f"[AlphaPrime] plate range {first or 'start'}-{last or 'end'} matches no frames; "
+          f"using the actual range {min(nums) if nums else '?'}-{max(nums) if nums else '?'}")
+    return files
+
+
 def _seq_frames(path, first, last):
     """uint8 [N,H,W,3] frames of an image sequence: frame numbers in [first, last] (0 = open end)."""
-    files = V.seq_files(path)
-    if first or last:
-        files = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
+    files = _seq_range(V.seq_files(path), first, last)
     if not files:
         raise ValueError(f"AlphaPrime: no plate frames found for {path} (range {first or 'start'}-{last or 'end'})")
     first_img = V.read_image(files[0][1])  # read once: it sizes the array and is frame 0
@@ -229,15 +251,13 @@ def plate_probe(path, first, last):
                     total += 1
                     if not (h and w):
                         h, w = f.to_ndarray(format="rgb24").shape[:2]
-        lo, hi = max(1, int(first or 1)), int(last) if last else total
-        n = 0 if not hi else min(hi, total) - lo + 1
+        lo, hi = _video_range(first, last, total)
+        n = 0 if not hi else hi - lo + 1
         if n <= 0:
             raise ValueError(f"AlphaPrime: plate frame range {first or 1}-{last or 'end'} is outside the video "
                              f"({total} frames)")
         return n, h, w
-    files = V.seq_files(p)
-    if first or last:
-        files = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
+    files = _seq_range(V.seq_files(p), first, last)
     if not files:
         raise ValueError(f"AlphaPrime: no plate frames found for {p} (range {first or 'start'}-{last or 'end'})")
     h, w = V.read_image(files[0][1]).shape[:2]

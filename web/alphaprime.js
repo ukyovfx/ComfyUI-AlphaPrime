@@ -89,7 +89,7 @@ const css = `
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0ae0;border-radius:8px;padding:6px 10px;pointer-events:none;font:12px/1.45 ${SANS};color:#e8e8e8}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-scrub>span{text-align:right;white-space:nowrap;overflow:hidden}.sm-scrub>.sm-span-btns:not(.sm-transport){justify-content:flex-end}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button{min-width:36px}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -101,6 +101,8 @@ const css = `
 .sm-layer.on{border-color:${BRAND.amber};background:${BRAND.navy3}}
 .sm-layer button{border:0;background:none;padding:0;width:18px;height:18px;display:grid;place-items:center;color:${BRAND.muted};cursor:pointer}
 .sm-layer button:hover{color:${BRAND.text}}
+.sm-layer button.sm-del{font:600 13px/1 ${SANS}}
+.sm-layer button.sm-del:hover{color:${BRAND.bad}}
 .sm-layer svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .sm-badge{--c:${BRAND.muted};border:1px solid var(--c);color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:999px;padding:1px 9px;font:600 10.5px/1.6 ${MONO}}
 .sm-g{--c:${BRAND.good}}.sm-a{--c:${BRAND.amber}}.sm-r{--c:${BRAND.bad}}
@@ -553,11 +555,17 @@ class Picker {
         }
         this.transport = el("div", "sm-span-btns sm-transport");
         this.playBtns = {};
-        for (const [dir, t, title] of [[-1, "\u25C0\u25C0", "Reverse play (J)"], [1, "\u25B6", "Play (L / Space)"], [0, "\u23F8", "Stop (K)"]]) {
+        // Standard transport: |< first frame, > play, || pause, >| last frame (reverse play stays on J).
+        for (const [key, t, title, fn] of [
+            ["first", "|\u25C0", "First frame", () => { this.stopPlay(); this.seek(0); }],
+            [1, "\u25B6", "Play (L / Space)", () => this.play(1)],
+            [0, "\u23F8", "Pause (K)", () => this.stopPlay()],
+            ["last", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.info.frames - 1); }],
+        ]) {
             const b = el("button", null, t); b.type = "button"; b.title = title;
-            b.onclick = () => dir ? this.play(dir) : this.stopPlay();
+            b.onclick = fn;
             b.addEventListener("pointerdown", (e) => e.stopPropagation());
-            this.playBtns[dir] = b;
+            this.playBtns[key] = b;
             this.transport.append(b);
         }
         this.scrub.append(this.transport, this.slider, this.frameLabel, this.markers, this.spanBtns);
@@ -783,6 +791,34 @@ class Picker {
         return this.loadPlate(false, true);
     }
 
+    /** Repair plate_first/plate_last/first_frame against the files actually on disk before
+     *  loading. A range left over from the previous plate (muscat 1-100 still carrying
+     *  1001-1203) matches no frames and used to fail the load/detect outright; a partially
+     *  overlapping range is clamped, a disjoint/inverted one resets to the full plate.
+     *  Open ends (0) stay open. Videos report no sequence range and are left alone. */
+    async fixPlateRange() {
+        const path = this.plateSrc();
+        if (!path) return;
+        let info;
+        try {
+            info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(path)}`)).json();
+        } catch { return; }  // route missing (restart ComfyUI): load as-is, backend still clamps
+        const actualFirst = info?.first || 0, actualLast = info?.last || 0;
+        if (!info.count || actualLast < actualFirst) return;  // frame 0 is a real first frame
+        if (info.path && info.path !== path) this.setWidget("plate_path", info.path);
+        const curFirst = this.w.plate_first?.value || 0, curLast = this.w.plate_last?.value || 0;
+        const effFirst = curFirst || actualFirst, effLast = curLast || actualLast;
+        if (effLast < actualFirst || effFirst > actualLast || effFirst > effLast) {
+            this.setWidget("plate_first", actualFirst);
+            this.setWidget("plate_last", actualLast);
+            this.setWidget("first_frame", actualFirst);
+            return;
+        }
+        if (curFirst && curFirst < actualFirst) this.setWidget("plate_first", actualFirst);
+        if (curLast && curLast > actualLast) this.setWidget("plate_last", actualLast);
+        this.setWidget("first_frame", Math.max(effFirst, actualFirst));
+    }
+
     async browsePlate() {
         // Native OS dialog on the ComfyUI machine first: it returns the real path, so picking
         // ONE frame of a sequence auto-expands to the #### pattern (setPlatePath -> seqinfo).
@@ -844,6 +880,7 @@ class Picker {
             this.loadBtn.disabled = true;
             this.loadBtn.label.textContent = "Loading…";
             try {
+                await this.fixPlateRange();  // stale range from the previous plate -> actual files
                 const info = await this.helper((images, firstFrame) => ({
                     pp: { class_type: "AlphaPrime_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
                 }), "pp", "alphaprime_plate");
@@ -1517,6 +1554,38 @@ class Picker {
         return this.picks.layerNames?.[keyOf(p)] || (p.label ? `${p.id + 1} ${p.label}` : `#${p.id + 1}`);
     }
 
+    /** Delete one detection layer (the chip's ×): it leaves this frame's detection set and, on the
+     *  Find frame, the saved set too, so a reopened workflow does not resurrect it. Ids of the
+     *  survivors are kept (target/others/mergedIds reference them; restore renumbers + remaps).
+     *  Deleting the target layer clears the pick with it -- its cuts/adds/exclusions refine that
+     *  subject and mean nothing without it. Undo (Ctrl+Z) restores via writePicks. */
+    deleteLayer(p, at) {
+        const k = keyOf(p);
+        const drop = (arr) => (arr || []).filter((q) => keyOf(q) !== k);
+        if (this.frameSubjects?.[at]) this.frameSubjects[at] = drop(this.frameSubjects[at]);
+        const d = this.picks.detect;
+        if (d && at === d.frame) {
+            this.subjects = drop(this.subjects);
+            if (d.subjects) d.subjects = drop(d.subjects);
+            if (d.people) d.people = drop(d.people);
+        }
+        this.layerHidden.delete(k);
+        if (this.picks.layerNames) delete this.picks.layerNames[k];
+        if (this.hoverId === p.id) this.hoverId = null;
+        const t = this.picks.target;
+        if (t?.box && t.frame === at && t.id === p.id) {
+            delete this.picks.target;
+            this.picks.cuts = []; this.picks.adds = []; this.picks.others = [];
+            this.parts = {};
+        } else {
+            this.picks.others = (this.picks.others || []).filter((o) => !(o.frame === at && o.id === p.id));
+            for (const a of this.picks.adds || [])
+                if (a.frame === at && a.mergedIds) a.mergedIds = a.mergedIds.filter((id) => id !== p.id);
+        }
+        this._layersKey = "";  // force the chip list to rebuild even if the key happens to match
+        this.writePicks(); this.render();
+    }
+
     updateLayers(subs, tid, at = this.frame) {
         const box = this.layers;
         if (!box) return;
@@ -1537,7 +1606,7 @@ class Picker {
             const dot = el("span", "sm-dot");
             dot.style.background = p.id === tid ? TARGET : COLORS[p.id % COLORS.length];
             c.append(dot, el("span", null, this.layerName(p)));
-            c.title = "Click: matte this subject / Double-click: rename layer";
+            c.title = "Click: matte this subject / Double-click: rename layer / ×: delete layer";
             const k = keyOf(p);
             const off = this.layerHidden.has(k);
             const eye = el("button");
@@ -1557,7 +1626,13 @@ class Picker {
                 if (this.w.filename_prefix) { this.w.filename_prefix.value = `alphaprime/${name}`; if (this.outBox) this.outBox.value = this.w.filename_prefix.value; }
                 this.queue(false);
             };
-            c.append(eye, exp);
+            const del = el("button", "sm-del", "×");
+            del.type = "button";
+            del.title = "Delete this layer (Ctrl+Z undoes)";
+            del.setAttribute("aria-label", `Delete layer ${this.layerName(p)}`);
+            del.onclick = (e) => { e.stopPropagation(); this.deleteLayer(p, at); };
+            del.ondblclick = (e) => e.stopPropagation();  // a double-click on × must not open rename
+            c.append(eye, exp, del);
             c.onmouseenter = () => { this.hoverId = p.id; this.render(); };
             c.onmouseleave = () => { this.hoverId = null; this.render(); };
             c.onclick = () => this.selectSubject(p, subs, at);
