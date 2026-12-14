@@ -42,7 +42,9 @@ if folder_paths is not None:
         async def _ap_upload(request):
             reader = await request.multipart()
             field = await reader.next()
-            name = os.path.basename(field.filename or "plate")
+            if field is None or not getattr(field, "filename", None):
+                return _web.json_response({"error": "no file in the upload"}, status=400)
+            name = os.path.basename(field.filename.replace("\\", "/"))
             dest_dir = os.path.join(folder_paths.get_input_directory(), "alphaprime")
             os.makedirs(dest_dir, exist_ok=True)
             import hashlib as _hl, time as _t

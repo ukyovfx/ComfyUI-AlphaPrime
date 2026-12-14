@@ -44,6 +44,13 @@ class TestEstimateSeconds(unittest.TestCase):
         self.assertAlmostEqual(pf.estimate_ltx_seconds(10, True), 260.0)
 
 
+class TestEstimateSteps(unittest.TestCase):
+    def test_steps_scale_the_estimate(self):
+        # the node's default is 6 steps (Draft too): the estimate must follow it, not the old fixed 8
+        self.assertAlmostEqual(pf.estimate_ltx_seconds(10, True, steps=6), 195.0)
+        self.assertAlmostEqual(pf.estimate_ltx_seconds(10, True, steps=8), pf.estimate_ltx_seconds(10, True))
+
+
 class TestVramProblem(unittest.TestCase):
     def test_enough_free(self):
         self.assertIsNone(pf.vram_problem(15 * GB, 16 * GB, 14 * GB))

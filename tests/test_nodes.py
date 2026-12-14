@@ -385,7 +385,9 @@ def test_track_backward_input_schema(pack):
     ids = [i.id for i in inputs]
     inp = {i.id: i for i in inputs}["track_backward"]
     assert inp.default is True and inp.optional
-    assert ids[-2:] == ["track_backward", "skip_sam3"]  # appended: old widgets_values order kept
+    # appended after the older widgets, in this order: old widgets_values keep their positions (later inputs may follow)
+    assert ids.index("skip_sam3") == ids.index("track_backward") + 1
+    assert ids.index("track_backward") > ids.index("edge_colour")
     assert {i.id: i for i in inputs}["skip_sam3"].default is False
 
 
@@ -576,6 +578,27 @@ def test_edge_colour_radius_scale_ignores_orientation(pack, out_dirs, monkeypatc
         pack.I.EdgeColour.execute(images=torch.rand(1, h, w, 3), start=0, alpha=torch.rand(1, h, w), info="{}",
                                   mode="quick", filename_prefix="t/o", format="png16", first_frame=1, comp=False)
     assert seen[0] == seen[1]
+
+
+# ------------------------------------------------------------------ ViTMatte folder + empty output path
+
+def test_vitmatte_dir_resolves_folders_not_files(pack, monkeypatch, tmp_path):
+    """The combo lists FOLDERS of models/vitmatte; get_full_path only returns files, so the old lookup always fell
+    back to the default model whatever the user picked."""
+    import folder_paths
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "config.json").write_text("{}")
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setattr(folder_paths, "get_folder_paths", lambda k: [str(tmp_path)])
+    assert pack.I._vitmatte_dir("mine") == str(tmp_path / "mine")
+    assert pack.I._vitmatte_dir("empty") is None and pack.I._vitmatte_dir("gone") is None
+    assert pack.I._vitmatte_dir("auto-download") is None
+
+
+def test_empty_filename_prefix_is_rejected_before_queueing(pack):
+    gen = sys.modules["cpa_pack.node"].AlphaPrimeGenerator
+    msg = gen.validate_inputs(picks="{}", skip_sam3=True, filename_prefix="  ", ltx_model="x", alpha_lora="x")
+    assert "filename_prefix" in str(msg)
 
 
 # ------------------------------------------------------------------ output paths stay under ComfyUI/output

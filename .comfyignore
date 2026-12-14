@@ -3,3 +3,4 @@
 # docs/: README images (~9 MB); the registry icon/banner load from GitHub.
 tests/
 docs/
+bench/

@@ -14,6 +14,7 @@ os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")  # read lazily by OpenCV 
 import av  # noqa: E402
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+import torch  # noqa: E402  (proxy_mp4 checks the IMAGE dtype)
 
 import folder_paths  # noqa: E402
 

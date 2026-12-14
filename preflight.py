@@ -46,10 +46,10 @@ def estimate_peak_vram_bytes(width, height, chunk_frames, native_edges,
     return int(base + activation + tiles)
 
 
-def estimate_ltx_seconds(chunk_passes, kitchen_available):
-    """Sampling-only estimate; excludes VAE, SAM, ViTMatte, edge colour."""
+def estimate_ltx_seconds(chunk_passes, kitchen_available, steps=LTX_STEPS):
+    """Sampling-only estimate; excludes VAE, SAM, ViTMatte, edge colour. steps: the node's LTX steps (6 default)."""
     per_step = KITCHEN_S_PER_STEP if kitchen_available else PYTORCH_S_PER_STEP
-    return chunk_passes * LTX_STEPS * per_step
+    return chunk_passes * steps * per_step
 
 
 def format_bytes(n):
@@ -59,7 +59,7 @@ def format_bytes(n):
 def kitchen_warning():
     slowdown = PYTORCH_S_PER_STEP / KITCHEN_S_PER_STEP
     return (
-        "[ProAlpha][preflight] WARNING: Comfy Kitchen int8 attention is NOT "
+        "[AlphaPrime][preflight] WARNING: Comfy Kitchen int8 attention is NOT "
         "available. LTX sampling will run on PyTorch attention at "
         f"~{PYTORCH_S_PER_STEP:.2f} s/step instead of ~{KITCHEN_S_PER_STEP:.2f} "
         f"s/step ({slowdown:.1f}x slower, upstream measurement). "
@@ -73,7 +73,7 @@ def vram_problem(free_bytes, total_bytes, required_bytes):
     if free_bytes >= required_bytes:
         return None
     return (
-        "[ProAlpha][preflight] Not enough free VRAM for the planned LTX "
+        "[AlphaPrime][preflight] Not enough free VRAM for the planned LTX "
         f"phase: need ~{format_bytes(required_bytes)} free, measured "
         f"{format_bytes(free_bytes)} free of {format_bytes(total_bytes)}. "
         "Another application is likely holding GPU memory (close it), or "
@@ -84,7 +84,7 @@ def vram_problem(free_bytes, total_bytes, required_bytes):
 
 def run_preflight(*, fast_attention, kitchen_available, width, height,
                   chunk_frames, native_edges, native_width=0,
-                  native_height=0, chunk_passes=1, log=print):
+                  native_height=0, chunk_passes=1, steps=LTX_STEPS, log=print):
     """Execute-time checks. Raises RuntimeError on hard VRAM shortage.
 
     kitchen_available is passed in (node.py._kitchen_attention) so this
@@ -92,9 +92,9 @@ def run_preflight(*, fast_attention, kitchen_available, width, height,
     """
     if fast_attention and not kitchen_available:
         log(kitchen_warning())
-    est = estimate_ltx_seconds(chunk_passes, kitchen_available and fast_attention)
-    log(f"[ProAlpha][preflight] LTX sampling estimate: ~{est / 60:.1f} min "
-        f"({chunk_passes} chunk-passes x {LTX_STEPS} steps, "
+    est = estimate_ltx_seconds(chunk_passes, kitchen_available and fast_attention, steps)
+    log(f"[AlphaPrime][preflight] LTX sampling estimate: ~{est / 60:.1f} min "
+        f"({chunk_passes} chunk-passes x {steps} steps, "
         f"{'kitchen int8' if kitchen_available and fast_attention else 'PyTorch'} attention; "
         "excludes SAM/ViTMatte/VAE/edge colour)")
 
@@ -113,7 +113,7 @@ def run_preflight(*, fast_attention, kitchen_available, width, height,
     except Exception:
         pass
     free_bytes, total_bytes = torch.cuda.mem_get_info(device)
-    log(f"[ProAlpha][preflight] VRAM free {format_bytes(free_bytes)} / "
+    log(f"[AlphaPrime][preflight] VRAM free {format_bytes(free_bytes)} / "
         f"{format_bytes(total_bytes)}, estimated LTX peak "
         f"~{format_bytes(required)}")
     problem = vram_problem(free_bytes, total_bytes, required)

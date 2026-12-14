@@ -49,18 +49,10 @@ const css = `
 .sm-empty-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .sm-empty::before{content:"";position:absolute;inset:12px;border:1.5px dashed ${BRAND.line};border-radius:12px;pointer-events:none;transition:border-color .12s,background .12s}
 .sm-empty.drag::before{border-color:${BRAND.amber};background:${BRAND.amber}14}
-.sm-dlg-ov{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:9999;display:grid;place-items:center}
-.sm-dlg{display:flex;flex-direction:column;gap:8px;background:${BRAND.navy2};color:${BRAND.text};border:1px solid ${BRAND.amber};border-radius:12px;padding:14px;width:min(640px,90vw);max-height:80vh;box-sizing:border-box;font:13px/1.35 ${SANS}}
-.sm-dlg-head{font:700 12.5px/1.35 ${MONO};word-break:break-all;color:${BRAND.text};padding-bottom:8px;border-bottom:1px solid ${BRAND.line}}
-.sm-dlg-list{overflow:auto;display:flex;flex-direction:column;gap:1px}
-.sm-dlg-row{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;color:${BRAND.text};padding:6px 8px;cursor:pointer;font:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sm-dlg-row:hover,.sm-dlg-row:focus-visible{background:${BRAND.navy3};outline:none;color:${BRAND.amber}}
-.sm-dlg-row.dim{color:${BRAND.muted}}.sm-dlg-row.dir{font-weight:600}
-.sm-dlg-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid ${BRAND.line}}
 .sm-root [hidden]{display:none!important}.sm-sp{flex:1 1 0;min-width:0}
 .sm-state{display:flex;align-items:center;gap:8px;min-height:30px}
 .sm-stepper{display:inline-flex;flex:0 0 auto;gap:2px;background:#0a0a0a;border:1px solid #3a3a3a;border-radius:8px;padding:2px}
-.sm-stepper button{flex:0 0 auto;white-space:nowrap;border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#b8b8b8}
+.sm-stepper button{flex:0 0 auto;white-space:nowrap;border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:#b8b8b8}
 .sm-stepper button:hover{color:#f5f5f5}.sm-stepper button.on{background:#ff7a1a;color:#0a0a0a}
 .sm-stepper button.done{color:#5dd39e}
 .sm-state-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11.5px/1.4 ${MONO};color:#cfcfcf}
@@ -87,7 +79,7 @@ const css = `
 .sm-btn.primary:disabled{background:${BRAND.navy2};border-color:${BRAND.line};color:${BRAND.text}}
 .sm-btn.primary:disabled svg{fill:currentColor}
 .sm-btn:disabled:hover{background:${BRAND.navy2};border-color:${BRAND.line}}
-.sm-btn:focus-visible,.sm-seg button:focus-visible,.sm-about summary:focus-visible{outline:2px solid ${BRAND.purple};outline-offset:2px}
+.sm-btn:focus-visible,.sm-seg button:focus-visible,.sm-stepper button:focus-visible{outline:2px solid ${BRAND.purple};outline-offset:2px}
 .sm-find{width:240px;max-width:min(240px,calc(100% - 150px));min-width:140px;display:flex;align-items:stretch;border:1px solid ${BRAND.line};background:${BRAND.navy};overflow:hidden}
 .sm-find:focus-within{border-color:${BRAND.purple}}
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
@@ -112,26 +104,6 @@ const css = `
 .sm-layer svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .sm-badge{--c:${BRAND.muted};border:1px solid var(--c);color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:999px;padding:1px 9px;font:600 10.5px/1.6 ${MONO}}
 .sm-g{--c:${BRAND.good}}.sm-a{--c:${BRAND.amber}}.sm-r{--c:${BRAND.bad}}
-.sm-about{flex:0 0 auto;position:relative;background:linear-gradient(180deg,${BRAND.navy3},${BRAND.navy2});border:1px solid ${BRAND.line};border-radius:10px;color:${BRAND.muted};overflow:hidden}
-.sm-about::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,${BRAND.blue},${BRAND.purple},${BRAND.amber})}
-.sm-about summary{cursor:pointer;list-style:none;user-select:none;display:flex;align-items:center;gap:12px;padding:13px 14px 11px}
-.sm-about summary::-webkit-details-marker{display:none}
-.sm-id{display:grid;gap:3px;min-width:0}
-.sm-name{display:flex;align-items:baseline;gap:8px;font:700 15px/1.15 ${SANS};color:${BRAND.text};letter-spacing:-.005em}
-.sm-ver{font:500 10.5px/1 ${MONO};color:${BRAND.muted};border:1px solid ${BRAND.line};border-radius:5px;padding:2px 5px}
-.sm-by{font:12px/1.3 ${SANS};color:${BRAND.muted}}.sm-by b{color:${BRAND.text};font-weight:600}
-.sm-more{margin-left:auto;flex:0 0 auto;height:30px;box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;font:600 12px/1 ${SANS};color:${BRAND.text};background:${BRAND.navy2};border:1px solid ${BRAND.line};border-radius:8px;padding:0 12px}
-.sm-about summary:hover .sm-more{background:${BRAND.navy3};border-color:${BRAND.amber}}
-.sm-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
-.sm-about[open] .sm-more::after{transform:translateY(1px) rotate(-135deg)}
-.sm-motif{display:inline-flex;align-items:center;gap:0;flex:0 0 auto}
-.sm-motif i{width:8px;height:8px;border-radius:50%;display:block}.sm-motif s{width:12px;border-top:1.5px dashed ${BRAND.muted};display:block;opacity:.7}
-.sm-about-body{display:grid;gap:10px;padding:2px 14px 14px;font:12.5px/1.5 ${SANS};color:#d4d4d4;max-width:72ch}
-.sm-about-body p{margin:0}
-.sm-about-links{display:flex;gap:8px;flex-wrap:wrap}
-.sm-about-links a{text-decoration:none}
-.sm-about b{color:${BRAND.text}}
-@media (prefers-reduced-motion:reduce){.sm-more::after{transition:none}}
 `;
 
 function injectCss() {
@@ -351,6 +323,7 @@ const keyOf = (p) => p?.mask?.filename || `d${p?.id}`;
 function aboutPanel() {
     const a = el("a", "sm-btn", "AlphaPrime on GitHub");
     a.href = "https://github.com/ukyovfx/ComfyUI-AlphaPrime"; a.target = "_blank"; a.rel = "noopener";
+    a.title = `AlphaPrime v${VERSION}`;
     a.addEventListener("pointerdown", (e) => e.stopPropagation());
     return a;
 }
@@ -379,9 +352,18 @@ class Picker {
         this.build();
         this.restore();
         // a run that fails or is cancelled during edge colour must not stay on "still working"
-        const stop = () => { if (this.pending) { this.pending = null; this.render(); } };
-        api.addEventListener("execution_error", stop);
-        api.addEventListener("execution_interrupted", stop);
+        this.onStop = () => { if (this.pending) { this.pending = null; this.render(); } };
+        api.addEventListener("execution_error", this.onStop);
+        api.addEventListener("execution_interrupted", this.onStop);
+    }
+
+    /** Node deleted: stop playback and drop the global listeners / observer (they would keep this picker alive and redraw it forever). */
+    destroy() {
+        this.stopPlay();
+        api.removeEventListener("execution_error", this.onStop);
+        api.removeEventListener("execution_interrupted", this.onStop);
+        this.resizeObs?.disconnect();
+        this.destroyed = true;
     }
 
     readPicks() {
@@ -437,6 +419,17 @@ class Picker {
             t.dataset.k = k;
             this.tabs.appendChild(t);
         }
+        // The alpha/comp view switch lives here (the QC row that used to hold it is behind the Advanced toggle,
+        // so with Advanced collapsed the Result view could never be switched).
+        this.viewTog = el("button", null, "Show comp");
+        this.viewTog.title = "Switch the result view between the matte and the comp over grey";
+        this.viewTog.onclick = () => {
+            if (!this.result) return;
+            this.result.view = this.result.view === "alpha" ? "comp" : "alpha";
+            this.updateViewTog();
+            this.render();
+        };
+        this.tabs.appendChild(this.viewTog);
         this.loadBtn = btn("primary big", "plate", "Load plate");
         this.loadBtn.title = "Run the nodes feeding 'images' and show the plate here";
         this.loadBtn.onclick = () => this.loadPlate();
@@ -477,7 +470,10 @@ class Picker {
 
         this.clearBtn = btn("quiet", "clear", "Clear picks");
         this.clearBtn.onclick = () => {
-            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, layerNames: this.picks.layerNames, span: this.picks.span };
+            // view = the loaded plate: without it a saved workflow reopens with no plate and the next Load can't tell it changed
+            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, view: this.picks.view,
+                           layerNames: this.picks.layerNames, span: this.picks.span };
+            this.parts = {};
             this.writePicks(); this.render();
         };
         this.newBtn = btn("quiet", "next", "New subject");
@@ -518,7 +514,8 @@ class Picker {
         this.canvas.addEventListener("pointerdown", (e) => this.onPointer(e));
         this.canvas.tabIndex = 0;
         this.canvas.addEventListener("keydown", (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); return; }
+            if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl+L / Ctrl+O / Ctrl+H ... belong to the browser, not to J/K/L, I/O, H
             if (e.key.toLowerCase() === "h") { this.maskHidden = !this.maskHidden; this.render(); }
             if (e.key === " ") { e.preventDefault(); this.togglePlay(); }
             if (e.key.toLowerCase() === "j") this.play(-1);
@@ -536,7 +533,8 @@ class Picker {
             if (this.hoverId != null || this.hoverMarker) { this.hoverId = null; this.hoverMarker = null; this.render(); }
         });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-        new ResizeObserver(() => this.render()).observe(view);
+        this.resizeObs = new ResizeObserver(() => { if (!this.destroyed) this.render(); });
+        this.resizeObs.observe(view);
 
         this.layers = el("div", "sm-layers");  // roto layer list: one chip per detection on this frame
         this.scrub = el("div", "sm-scrub");
@@ -688,6 +686,11 @@ class Picker {
 
     everyone() { return !!this.w.skip_sam3?.value; }
 
+    /** Label of the result view switch (a "Show comp" / "Show alpha" seg button in the tab overlay). */
+    updateViewTog() {
+        if (this.viewTog) this.viewTog.textContent = this.result?.view === "comp" ? "Show alpha" : "Show comp";
+    }
+
     /** Render button tooltip: what it does plus a rough time estimate (measured 5080 runs; was a status chip). */
     updateRunTitle() {
         const everyone = this.everyone();
@@ -773,6 +776,7 @@ class Picker {
             const fd = new FormData(); fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
+                if (!data.path) throw new Error(data.error || "the server returned no path");
                 if (this.w.plate_path) {
                     this.w.plate_path.value = data.path;
                     for (const [n, v] of [["plate_first", 0], ["plate_last", 0], ["first_frame", 1]]) if (this.w[n]) this.w[n].value = v;
@@ -951,6 +955,9 @@ class Picker {
         this.clearBtn.hidden = mode !== "subject" || (!subject && !this.picks.cuts.length && !this.picks.adds.length);
         this.newBtn.hidden = mode !== "render" || !result;  // once a subject has rendered
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
+        // The output path box mirrors the widget (a reopened workflow / New subject / layer export set it elsewhere);
+        // not while it is being typed in.
+        if (this.w.filename_prefix && document.activeElement !== this.outBox) this.outBox.value = this.w.filename_prefix.value ?? "";
     }
 
     // ------------------------------------------------------------ data
@@ -958,7 +965,15 @@ class Picker {
         // The Find box is built before the workflow's values are loaded: a reopened workflow must show (and Find
         // with) the saved prompt, not the empty box that falls back to "person".
         if (this.promptBox) this.promptBox.value = this.picks.prompt || this.picks.detect?.prompt || "";
+        // The node can be re-configured while alive (undo/redo, workflow reload into the same node): nothing of the
+        // previous picks' overlays, per-frame sets or playback may leak into the restored ones.
+        this.stopPlay();
+        this.frameSubjects = {}; this.parts = {}; this.subjects = [];
+        this.hoverId = null; this.hoverMarker = null; this._layersKey = "";
+        this.undoStack = [];
         this.info = this.picks.view || null;
+        if (!this.info) { this.img = null; this.imgMissing = false; }
+        else this.loadedSrc = this.plateSrc();  // else the chip says "ok" for a path that was never loaded
         this.syncQuality();  // reopened workflow: grey native_edges for the saved plate size
         if (!this.info) return this.render();
         this.slider.max = this.info.frames - 1;
@@ -1088,11 +1103,13 @@ class Picker {
         const kx = b.width / (this.canvas.clientWidth || 1), ky = b.height / (this.canvas.clientHeight || 1);
         const x = ((e.clientX - b.left) / kx - r.x) / r.w, y = ((e.clientY - b.top) / ky - r.y) / r.h;
         const subs = this.shownSubjects().subs || [];  // the same set render() draws (hidden masks: nothing to hover)
-        const hit = subs.find((p) => p.overlay
+        // Outside the plate there is nothing to hover (and x >= 1 would wrap into the next row of a mask's pixels).
+        const inside = x >= 0 && x < 1 && y >= 0 && y < 1;
+        const hit = !inside ? null : subs.find((p) => p.overlay
             ? p.overlay.hit[Math.floor(y * p.overlay.h) * p.overlay.w + Math.floor(x * p.overlay.w)] === 1
             : Math.abs(x - p.box[0]) < p.box[2] / 2 && Math.abs(y - p.box[1]) < p.box[3] / 2);
         const id = hit && !this.layerHidden.has(keyOf(hit)) ? hit.id : null;
-        const mk = this.markerAt(x, y);
+        const mk = inside ? this.markerAt(x, y) : null;
         const mkKey = mk ? `${mk.kind}:${mk.i}` : null;
         this.canvas.style.cursor = mk ? "pointer" : "";
         if (id !== this.hoverId || mkKey !== this.hoverMarker) {
@@ -1111,20 +1128,23 @@ class Picker {
         this.playTimer = null; this.playDir = 0; this.syncTransport();
     }
     togglePlay() { this.playTimer ? this.stopPlay() : this.play(1); }
-    /** Play (dir=1) / reverse play (dir=-1) at the node's fps; stops at either end or when leaving the pick tab. */
+    /** Play (dir=1) / reverse play (dir=-1) at the node's fps; stops at either end or when leaving the pick tab.
+     *  A seek can stay in flight across a stop/restart: chains are generation-tagged so a restarted chain never
+     *  runs alongside the old one (two chains doubled the frame rate). */
     play(dir) {
         this.stopPlay();
         if (!this.info || this.tab !== "pick") return;
         if (dir > 0 && this.frame >= this.info.frames - 1) return;
         if (dir < 0 && this.frame <= 0) return;
         this.playDir = dir;
+        const gen = (this.playGen = (this.playGen || 0) + 1);
         const fps = Math.max(1, Number(this.w.fps?.value) || 24);
         const step = async () => {
-            if (!this.playTimer) return;  // stopped while the last seek was loading
+            if (!this.playTimer || this.playGen !== gen) return;  // stopped (or restarted) while a seek was pending
             const next = this.frame + dir;
             if (this.tab !== "pick" || next < 0 || next > this.info.frames - 1) { this.stopPlay(); return; }
             await this.seek(next);
-            if (this.playTimer) this.playTimer = setTimeout(step, 1000 / fps);
+            if (this.playTimer && this.playGen === gen) this.playTimer = setTimeout(step, 1000 / fps);
         };
         this.playTimer = setTimeout(step, 1000 / fps);
         this.syncTransport();
@@ -1146,7 +1166,7 @@ class Picker {
                 f: { class_type: "AlphaPrime_Frame", inputs: { images, index: frame } },
                 m: { class_type: "LoadSAM3Model", inputs: { precision: "auto" } },
                 g: { class_type: "SAM3Grounding", inputs: { sam3_model_config: ["m", 0], image: ["f", 0],
-                                                           confidence_threshold: thr > 0 ? thr : 0.3,
+                                                           confidence_threshold: Number.isFinite(thr) && thr >= 0 ? thr : 0.3,
                                                            text_prompt: term, max_detections: MAX_DETECTIONS } },
                 r: { class_type: "AlphaPrime_DetectReport", inputs: { masks: ["g", 0], frame, token } },
             }), "r", "alphaprime_detect");
@@ -1340,6 +1360,9 @@ class Picker {
     async queue(preview) {
         if (this.everyone()) { this.picks.frame = this.frame; this.writePicks(); }  // plain LTX preview starts here
         else if (!this.picks.target) { alert(`${TITLE}: click the subject to matte (anything in the plate, or a match after Find).`); return; }
+        else if (this.picks.target && this.loadedSrc != null && this.plateSrc() !== this.loadedSrc) {
+            this.picks.stale = true;  // the plate path changed after the pick and was never reloaded
+        }
         if (this.picks.stale && !confirm("The plate changed after you picked the subject. Run anyway?")) return;
         this.mode = "render";
         const r = this.w.render;
@@ -1445,7 +1468,9 @@ class Picker {
         const key = `${this.frame}@${at}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}|${subs.map((p) => this.layerName(p)).join(",")}`;
         if (key === this._layersKey) return;
         this._layersKey = key;
-        box.hidden = false;
+        // syncUI owns visibility by mode; this unhide must not override it (chips leaked onto the Plate/Render screens)
+        const mode = this.mode || (this.info ? "subject" : "plate");
+        box.hidden = mode !== "subject";
         const shown = subs.slice(0, MAX_DETECTIONS);
         if (tid != null && !shown.some((p) => p.id === tid)) {
             const t = subs.find((p) => p.id === tid);
@@ -1729,10 +1754,18 @@ class Picker {
         let it = items[0];
         for (const x of items) if (Math.abs(first + x.frame - this.frame) < Math.abs(first + it.frame - this.frame)) it = x;
         const key = res.view === "alpha" ? "alpha" : "comp";
+        if (it._failed) {  // temp previews are gone (ComfyUI restart / temp cleanup): say so instead of a blank viewer
+            this.hint.style.background = "#5a1a2ae6";
+            this.hint.textContent = "The result preview is no longer available (ComfyUI temp files were cleared)." +
+                (res.info.out_dir ? ` The matte files are saved in ${res.info.out_dir}.` : "") + " Render again to see it here.";
+            return;
+        }
         if (!it._img) {
             it._img = {};
             Promise.all(["plate", "comp", "alpha"].map((k) => loadImage(viewUrl(it[k])).then((im) => (it._img[k] = im))))
-                .then(() => this.render()).catch(() => {});
+                .then(() => this.render(),
+                      () => { delete it._img; it._failed = true; this.render(); });  // no retry loop: _failed stops it
+            this.hint.textContent = "Loading the result preview…";
             return;
         }
         const a = it._img.plate, b = it._img[key];
@@ -1762,12 +1795,15 @@ class Picker {
         if (info.edge_colour == null && (this.w.edge_colour?.value ?? "off") !== "off") {
             this.pending = info;
             this.tab = "result";
+            if (this.mode !== "plate") this.mode = "render";
             this.render();
             return;
         }
         this.pending = null;
         this.result = { info, previews: output.previews || [], view: this.result?.view || "alpha" };
         this.tab = "result";
+        if (this.mode !== "plate") this.mode = "render";  // a run from ComfyUI's own Queue button must land on the Render screen too
+        this.stopPlay();
         const badge = (label, value, cls) => el("span", `sm-badge ${cls}`, `${label} ${value}`);
         const kids = [];
         // Flicker and soft edge are measured against LTX alone: meaningless when LTX barely matted the subject.
@@ -1808,32 +1844,10 @@ class Picker {
                 : "Edge colour rebuilt from the subject itself; rgba_ files saved.");
             kids.push(b);
         }
-        const tog = btn("quiet", "preview", this.result.view === "alpha" ? "Show comp" : "Show alpha");
-        tog.onclick = () => {
-            this.result.view = this.result.view === "alpha" ? "comp" : "alpha";
-            tog.label.textContent = this.result.view === "alpha" ? "Show comp" : "Show alpha";
-            this.render();
-        };
-        kids.push(tog);
         this.qc.replaceChildren(...kids);
+        this.updateViewTog();
         this.seek(info.first_frame - (this.info?.first_frame ?? 1));
     }
-}
-
-const _tints = new WeakMap();
-function tintCache(p, color) {
-    let m = _tints.get(p);
-    if (!m) { m = {}; _tints.set(p, m); }
-    if (!m[color]) {
-        const c = document.createElement("canvas");
-        c.width = p.overlay.w; c.height = p.overlay.h;
-        const g = c.getContext("2d");
-        g.drawImage(p.overlay.canvas, 0, 0);
-        g.globalCompositeOperation = "source-in";
-        g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
-        m[color] = c;
-    }
-    return m[color];
 }
 
 app.registerExtension({
@@ -1857,6 +1871,11 @@ app.registerExtension({
             const r = created?.apply(this, arguments);
             this.smPicker = new Picker(this);
             return r;
+        };
+        const removed = nodeType.prototype.onRemoved;
+        nodeType.prototype.onRemoved = function () {
+            this.smPicker?.destroy();
+            return removed?.apply(this, arguments);
         };
         const connections = nodeType.prototype.onConnectionsChange;
         nodeType.prototype.onConnectionsChange = function () {

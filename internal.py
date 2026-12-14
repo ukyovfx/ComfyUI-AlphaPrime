@@ -335,12 +335,24 @@ class EmptyPrompt(io.ComfyNode):
 _VITMATTE = {}
 
 
+def _vitmatte_dir(name):
+    """models/vitmatte/<name> as a folder path, or None (auto-download, or the folder is gone). The combo lists
+    FOLDERS; folder_paths.get_full_path only returns files, so it can never resolve one."""
+    if not name or name == "auto-download":
+        return None
+    try:
+        roots = folder_paths.get_folder_paths("vitmatte")
+    except KeyError:
+        return None
+    return next((p for p in (os.path.join(r, name) for r in roots) if os.path.isfile(os.path.join(p, "config.json"))), None)
+
+
 def _vitmatte(name):
     from transformers import VitMatteForImageMatting, VitMatteImageProcessor
 
     if name not in _VITMATTE:
-        path = folder_paths.get_full_path("vitmatte", name) if name != "auto-download" else None
-        if path is None or not os.path.isdir(path):
+        path = _vitmatte_dir(name)
+        if path is None:
             path = _download_vitmatte()
         proc = VitMatteImageProcessor.from_pretrained(path)
         model = VitMatteForImageMatting.from_pretrained(path).to(comfy.model_management.get_torch_device(), torch.float16)

@@ -360,6 +360,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
     @classmethod
     def validate_inputs(cls, picks, **kw):
         import nodes
+        if "filename_prefix" in kw and not str(kw["filename_prefix"] or "").strip():  # would save into the output root
+            return "filename_prefix is empty: type an output path under ComfyUI/output (e.g. alphaprime/shot)."
         everyone = kw.get("skip_sam3")
         packs = sorted({p for t, p in PACKS.items() if t not in nodes.NODE_CLASS_MAPPINGS
                         and not (everyone and p == "ComfyUI-SAM3")})
@@ -440,6 +442,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         if draft:  # preview tier: one LTX pass, no native tiles, 6 steps
             quality, native_edges = V7, False
         best = quality == V12
+        steps = 6 if draft else 8 if str(ltx_steps).startswith("8") else 6  # Draft is the 6-step tier by definition
         prefix = filename_prefix + ("_preview" if render == RENDER[1] else "")
 
         # Preflight: kitchen attention detection (silent ~1.6x sampling
@@ -465,7 +468,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                       width=pw, height=ph,
                       chunk_frames=L, native_edges=native_edges,
                       native_width=W, native_height=H,
-                      chunk_passes=passes)
+                      chunk_passes=passes, steps=steps)
 
         g = GraphBuilder()
         if src is None:
@@ -572,7 +575,6 @@ class AlphaPrimeGenerator(io.ComfyNode):
         alat = g.node("LTXVEmptyLatentAudio", frames_number=L, frame_rate=int(round(fps)), batch_size=1, audio_vae=avae.out(0))
         noise = g.node("RandomNoise", noise_seed=seed)
         sampler = g.node("KSamplerSelect", sampler_name="euler_ancestral")
-        steps = 6 if draft else 8 if str(ltx_steps).startswith("8") else 6  # Draft is the 6-step tier by definition
         sigmas = g.node("ManualSigmas", sigmas=SIGMAS_BY_STEPS[steps])
         plan = json.dumps({"n": count, "h": H, "w": W, "chunk": L, "starts": starts})
 
