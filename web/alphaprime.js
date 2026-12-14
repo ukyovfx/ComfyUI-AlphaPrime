@@ -526,7 +526,7 @@ class Picker {
         const chip = el("span", "sm-file warn"); this.fileChip = chip;
         const sel = el("select", "sm-select"); this.presetSel = sel;
         sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
-        for (const [v, t] of [["fast", "Preset: Fast"], ["best", "Preset: Best"], ["everyone", "Preset: Everyone (no pick)"]]) {
+        for (const [v, t] of [["fast", "Preset: Best"], ["best", "Preset: Prime"]]) {
             const o = el("option", null, t); o.value = v; sel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
