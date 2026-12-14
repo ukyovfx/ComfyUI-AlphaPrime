@@ -748,8 +748,25 @@ class Picker {
      *  First frame of a sequence -> #### pattern + detected range. seqinfo reports first = last = 0 for anything that
      *  is not a sequence frame (a video): then the range stays 0/0 (load everything) and digits in a video's name
      *  must NOT become plate_first (it is a 1-based position for videos). */
+    /** Write a widget value AND its on-screen field: assigning widget.value alone does not repaint
+     *  the DOM input in the new frontend, so the plate field kept showing the previous plate's path
+     *  after Browse/Load. Sync element/inputEl, fire the callback, and dirty the canvas. */
+    setWidget(name, v) {
+        const w = this.w[name];
+        if (!w) return;
+        w.value = v;
+        for (const e of [w.element, w.inputEl, w.domElement]) {
+            if (!e) continue;
+            const input = e.matches?.("input,textarea,select") ? e : e.querySelector?.("input,textarea,select");
+            if (input && document.activeElement !== input) input.value = v;
+        }
+        w.callback?.(v);
+        this.node.setDirtyCanvas?.(true, true);
+        app.graph?.setDirtyCanvas?.(true, true);
+    }
+
     async setPlatePath(path) {
-        const set = (name, v) => { if (this.w[name]) this.w[name].value = v; };
+        const set = (name, v) => this.setWidget(name, v);
         let first = 0, last = 0, p = path;
         try {
             const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(path)}`)).json();
@@ -882,6 +899,14 @@ class Picker {
     /** Quiet by default: the state line (syncUI) carries the essentials, everything else lives in tooltips
      *  (plate size advice on the file chip, time estimate on the Render button, cut/add frames on the markers). */
     updateStatus() {
+        // Keep the plate field's displayed text in sync with its value (Browse/Load/restore set it
+        // programmatically; the DOM input does not repaint on widget.value assignment alone).
+        const pw = this.w.plate_path;
+        if (pw) for (const e of [pw.element, pw.inputEl, pw.domElement]) {
+            if (!e) continue;
+            const input = e.matches?.("input,textarea,select") ? e : e.querySelector?.("input,textarea,select");
+            if (input && document.activeElement !== input && input.value !== String(pw.value ?? "")) input.value = pw.value ?? "";
+        }
         this.updateFileChip();
         this.updateRunTitle();
         this.syncUI();
