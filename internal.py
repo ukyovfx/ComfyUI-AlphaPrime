@@ -963,13 +963,17 @@ class Final(io.ComfyNode):
             io.Mask.Input("tiles", optional=True), io.Mask.Input("coverage", optional=True),
             io.Int.Input("tile_count", default=0, optional=True),
             io.Boolean.Input("everyone", default=False, optional=True),
+            io.Int.Input("selection_cap", default=80, optional=True),
+            io.Int.Input("stabilize_radius", default=2, optional=True),
+            io.Mask.Input("cuts", optional=True),
         ], [io.Mask.Output("alpha"), io.Image.Output("comp"), io.String.Output("info")], output_node=True)
 
     @classmethod
     def execute(cls, plate, ltx, selection, refined, others, near_px, filename_prefix, format, first_frame,
                 save, qc, comp=True, ltx_isolated=None, attn_target=None, attn_others=None, depth=None,
                 hair_guide=False, hair_radius=4, occluder_reach=20, limb_cap=90, front_smoothing=3,
-                native_plate=None, native_start=0, tiles=None, coverage=None, tile_count=0, everyone=False):
+                native_plate=None, native_start=0, tiles=None, coverage=None, tile_count=0, everyone=False,
+                selection_cap=80, stabilize_radius=2, cuts=None):
         p = _rgb8(plate)
         L, S, R, O = _h(ltx), _h(selection), _h(refined), _h(others)
         I = _h(ltx_isolated) if ltx_isolated is not None else None
@@ -991,12 +995,42 @@ class Final(io.ComfyNode):
         # empty. Fall back to the ViTMatte edge wherever LTX does not cover the selection.
         ltx_seen = np.maximum(L, I) if I is not None else L
         alpha, cover = E.ltx_fallback(alpha, ltx_seen, S, R, out=alpha)
+        # LTX also mattes connected non-subject (tabletop reflection under a seated subject, floor shadow):
+        # fade the matte out with distance from the SAM selection, twice as tight below it. Then calm the
+        # LTX hair strands' frame-to-frame flicker: flow-stabilize the final alpha's edge band (the selection
+        # was stabilized in Refine, the LTX alpha never was).
+        E.selection_cap(alpha, S, cap=float(selection_cap))
+        # Alt-cuts must win over LTX: build_selection already removed them from S, but combine() re-attaches
+        # connected LTX alpha (a tabletop reflection touching the subject) within its reach, so a cut that
+        # only shrank the selection never showed in the output. Hard-subtract the tracked cut mask here.
+        if cuts is not None:
+            import cv2
+            C = _h(cuts)
+            for f in range(n):
+                cut = cv2.GaussianBlur(cv2.dilate(E._f32(C[f]), E.ellipse(5)), (0, 0), 1.5)
+                alpha[f] *= 1.0 - np.clip(cut, 0, 1)
+        if stabilize_radius > 0 and n >= 3:
+            alpha = E.deflicker_alpha(alpha, E.to_gray(p), radius=int(stabilize_radius))
         # a NaN matte pixel whites out the whole layer in a compositor (filters spread it); clip keeps NaN
         np.clip(np.nan_to_num(alpha, copy=False, nan=0.0), 0, 1, out=alpha)
 
         # v14: a plate bigger than 1920x1088 was matted on a proxy: the output is at the plate's own size
         native = None if native_plate is None else _native_alpha(alpha, tuple(native_plate.shape[1:3]), tiles,
                                                                   coverage, O)
+        if native is not None and selection_cap > 0:
+            # tiles refine edges near the proxy matte, but a tile covering the table can still re-add the
+            # reflection the proxy cap removed: re-apply the cap at native size (cap scales with height)
+            import cv2
+            sel_native = np.stack([cv2.resize(E._f32(S[f]), (native.shape[2], native.shape[1]),
+                                              interpolation=cv2.INTER_NEAREST) for f in range(n)])
+            E.selection_cap(native, sel_native, cap=float(selection_cap))
+        if native is not None and cuts is not None:  # tiles can re-add a cut range too: subtract at native size
+            import cv2
+            C = _h(cuts)
+            for f in range(n):
+                cut = cv2.resize(E._f32(C[f]), (native.shape[2], native.shape[1]), interpolation=cv2.INTER_LINEAR)
+                cut = cv2.GaussianBlur(cv2.dilate(cut, E.ellipse(10)), (0, 0), 3.0)
+                native[f] *= 1.0 - np.clip(cut, 0, 1)
         out = alpha if native is None else np.nan_to_num(native, copy=False, nan=0.0)
         out_dir = _save(out, filename_prefix, format, first_frame) if save else ""
         score = E.qc(E.to_gray(p), S, L, alpha) if qc else {}  # QC on the proxy (as for any 1080p plate)

@@ -278,6 +278,59 @@ def v13_overlap(ltx, attn_t, attn_o, sel, others, out, down=4, near=50, far=90, 
     return out
 
 
+def selection_cap(alpha, sel, cap=80.0, below_ratio=0.5):
+    """Fade the matte out away from the SAM selection, in place per frame; returns alpha.
+
+    LTX (the isolated pass especially) happily mattes what the selection never asked for when it touches the
+    subject: a tabletop reflection under a seated subject comes out solid, connected to the torso, so the
+    connectivity cleanup in level()/combine() keeps it. Distance is the discriminator: real hair/edge detail
+    lives within a few dozen px of the selection, a reflection blob extends far past it. Full weight inside
+    cap/2, zero at cap (px at the alpha's own height, scaled from a 1080p reference by the caller).
+    Below the selection the fade is twice as tight (below_ratio): a reflection/shadow hangs under the
+    subject's bottom contour in the same columns, while legitimate expansion (hair, a raised arm SAM
+    clipped) goes sideways/up. cap <= 0 disables. Trade-off: a body part SAM missed entirely, further than
+    cap from the selection (or below_ratio*cap under it, e.g. legs under a torso-only pick), is faded out --
+    Shift-add it so it joins the selection, or raise/disable the cap."""
+    if cap <= 0:
+        return alpha
+    h, w = alpha.shape[1:3]
+    s = h / 1080.0
+    cap_px, below_px = cap * s, cap * below_ratio * s
+    rows = np.arange(h, dtype=np.float32)[:, None]
+    for f in range(len(alpha)):
+        m = _f32(sel[f]) > 0.5
+        if not m.any():
+            continue
+        d = cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 5)
+        fade = np.clip((cap_px - d) / (0.5 * cap_px), 0, 1)
+        # vertical distance below the lowest selection pixel above, same column (reflection/shadow zone)
+        last = np.maximum.accumulate(np.where(m, rows, -1.0), axis=0)
+        below = np.where((last >= 0) & ~m, rows - last, 0.0)
+        fade = np.minimum(fade, np.where(below > 0, np.clip((below_px - below) / (0.75 * below_px), 0, 1), 1.0))
+        alpha[f] *= fade.astype(np.float32)
+    return alpha
+
+
+def deflicker_alpha(alpha, gray, radius=2, strength=0.7):
+    """Temporal-stabilize the final alpha's edge band only; returns a new array (alpha untouched).
+
+    stabilize() already smooths the SAM/ViTMatte selection, but the LTX alpha itself was never stabilized:
+    hair strands redrawn per chunk oscillate frame to frame (visible flicker, worst at chunk joins).
+    Warping neighbours in with the plate's flow and blending only where alpha is partial (dilated a few px)
+    calms the strands without ghosting the solid core or inventing alpha in clean background. strength < 1
+    keeps some of the original so fast hair does not lag. radius <= 0 or < 3 frames: unchanged copy."""
+    if radius <= 0 or len(alpha) < 3:
+        return alpha.copy()
+    stab = stabilize([alpha.astype(np.float32)], gray, radius=radius)[0]
+    out = alpha.astype(np.float32).copy()
+    r = max(1, round(3 * alpha.shape[1] / 1080.0))
+    for f in range(len(alpha)):
+        band = ((alpha[f] > 0.02) & (alpha[f] < 0.98)).astype(np.float32)
+        band = cv2.GaussianBlur(cv2.dilate(band, ellipse(r)), (0, 0), r)
+        out[f] += np.clip(band, 0, 1) * strength * (stab[f] - alpha[f])
+    return np.clip(out, 0, 1)
+
+
 def ltx_fallback(alpha, ltx, sel, refined, core_px=10, reach=25.0, lo=0.3, hi=0.7, down=8, out=None):
     """Per AREA: how much LTX covers the selection's core around each pixel (blur radius ~reach px). Where LTX
     misses part of the selection (it only mattes what it reads as the main subject: a table, a parked car), blend

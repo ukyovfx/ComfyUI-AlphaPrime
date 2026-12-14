@@ -258,10 +258,11 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 io.Int.Input("erode", default=10, min=0, max=64), io.Int.Input("dilate", default=15, min=1, max=64),
                 io.Int.Input("near_px", default=15, min=1, max=64, tooltip="v7 zone around other excluded subjects (Best)"),
                 io.Int.Input("stabilize_radius", default=2, min=0, max=6, display_name="temporal smoothing (frames)",
-                             tooltip="Removes frame-to-frame chatter in the SAM3/ViTMatte edges: each frame is averaged "
-                                     "with this many frames before and after, warped by optical flow (occlusions are "
-                                     "ignored). 0 = off, 2 = default (5-frame window). Higher is smoother but fast "
-                                     "motion can lag or ghost, and it is slower. LTX edges are already stable."),
+                             tooltip="Removes frame-to-frame chatter in the SAM3/ViTMatte edges and in the final "
+                                     "alpha's edge band (LTX hair strands): each frame is averaged with this many "
+                                     "frames before and after, warped by optical flow (occlusions are ignored). "
+                                     "0 = off, 2 = default (5-frame window). Higher is smoother but fast motion "
+                                     "can lag or ghost, and it is slower."),
                 io.Float.Input("sam3_threshold", default=0.3, min=0.0, max=1.0, step=0.01),
                 io.Boolean.Input("fast_attention", default=True, tooltip=(
                     "Comfy Kitchen int8 attention for LTX: about 36% faster sampling, matte difference ~0.004 "
@@ -344,6 +345,13 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "subject is small in frame (measured 2026-12-12: 0.75x proxy on a small-subject 4K "
                     "shot, 26% faster, coverage unchanged). 1.0: full 1920 proxy always. Native-resolution "
                     "edges still refine at plate size either way.")),
+                io.Int.Input("selection_cap", optional=True, default=80, min=0, max=400,
+                             display_name="selection reach cap (px)", tooltip=(
+                    "How far (px at 1080p) the matte may extend past the SAM selection before fading out; "
+                    "below the selection it fades in half that distance. Stops LTX from matting connected "
+                    "non-subject: a tabletop reflection under a seated subject, a floor shadow. Hair and "
+                    "edge detail sit well inside it. Raise it if a body part SAM missed entirely (legs "
+                    "under a torso-only pick) gets faded -- or Shift-add that part. 0 = off.")),
             ],
             outputs=[io.Mask.Output("alpha"), io.Image.Output("comp")],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
@@ -378,7 +386,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 sam3_threshold=0.3, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
-                clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0):
+                clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0,
+                selection_cap=80):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3] if images is not None else (0, 0, 0)
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
@@ -521,8 +530,9 @@ class AlphaPrimeGenerator(io.ComfyNode):
                       for i in (a.get("mergedIds") or [])}
             others_in = [o for o in in_range(p.get("others", []))
                          if (int(o.get("frame", -1)), int(o.get("id", -2))) not in merged]
+            cuts_mask = union([point_track(c) for c in in_range(p.get("cuts", []))])
             refine_kw = {k: v for k, v in (("adds", union([point_track(a) for a in in_range(p.get("adds", []))])),
-                                           ("cuts", union([point_track(c) for c in in_range(p.get("cuts", []))])),
+                                           ("cuts", cuts_mask),
                                            ("others", union([box_track(o) for o in others_in]))) if v is not None}
             ref = g.node("AlphaPrime_Refine", plate=plate.out(0), target=target, vitmatte=vitmatte,
                          erode=erode, dilate=dilate, radius=stabilize_radius, **refine_kw)
@@ -578,6 +588,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
 
         ltx = ltx_pass(src, offset=start)  # full-precision upstream frames, no copy
         final_kw = {}
+        if not everyone and cuts_mask is not None:
+            final_kw["cuts"] = cuts_mask  # Final hard-subtracts Alt-cuts (LTX re-attaches them otherwise)
         if everyone:
             ev = g.node("AlphaPrime_LtxSelection", ltx=ltx)
             sel, refined, others = ev.out(0), ev.out(1), ev.out(2)
@@ -610,7 +622,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
         final = g.node("AlphaPrime_Final", plate=plate.out(0), ltx=ltx, selection=sel, refined=refined,
                        others=others, near_px=near_px, filename_prefix=prefix, format=format,
                        first_frame=first_frame + start, save=True, qc=True,
-                       comp=comp_wired and edge_colour == "off", **final_kw)
+                       comp=comp_wired and edge_colour == "off",
+                       selection_cap=selection_cap, stabilize_radius=stabilize_radius, **final_kw)
         if edge_colour == "off":  # v0.4.1: the raw plate in the edges
             return io.NodeOutput(final.out(0), final.out(1), expand=g.finalize())
         # v15: the subject's own colour in the edges, from the full-precision plate (native size when v14)

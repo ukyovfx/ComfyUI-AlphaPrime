@@ -17,7 +17,7 @@ const VERSION = "0.3.0";
 const ADVANCED = ["quality", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
-    "native_edges", "edge_colour", "track_backward"];
+    "native_edges", "edge_colour", "track_backward", "selection_cap"];
 const HIDDEN = ["picks", "render"];
 // Overlap (v13) tuning: listed with the other Advanced settings, greyed out while the v13 switch is off
 const V13_ADVANCED = ["attn_grow", "attn_blur", "attn_strength", "occluder_reach", "limb_cap", "front_smoothing"];
@@ -33,7 +33,7 @@ const MAX_OTHERS = 8;  // excluded detections (one SAM3 track each)
 const SANS = `"Hanken Grotesk", "Segoe UI", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", "Cascadia Mono", Consolas, monospace`;
 const css = `
-.sm-root{display:flex;flex-direction:column;gap:9px;font:12px/1.35 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
+.sm-root{display:flex;flex-direction:column;gap:6px;font:12px/1.35 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
 .sm-preset{display:flex;align-items:center;gap:10px;min-height:30px}
 .sm-file{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:62%;height:26px;box-sizing:border-box;padding:0 11px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:11px/1 ${MONO};color:${BRAND.muted}}
 .sm-file .sm-dot{flex:0 0 7px}.sm-file span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -56,6 +56,10 @@ const css = `
 .sm-root [hidden]{display:none!important}
 .sm-sp{flex:1 1 0;min-width:0}
 .sm-state{display:flex;align-items:center;gap:8px;min-height:30px}
+.sm-stepper{display:inline-flex;gap:2px;background:#0a0a0a;border:1px solid #3a3a3a;border-radius:8px;padding:2px}
+.sm-stepper button{border:0;background:none;padding:0 14px;height:24px;border-radius:6px;cursor:pointer;font:600 12px/1 inherit;color:#a3a3a3}
+.sm-stepper button:hover{color:#f5f5f5}.sm-stepper button.on{background:#ff7a1a;color:#0a0a0a}
+.sm-stepper button.done{color:#5dd39e}
 .sm-state-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px/1.4 ${MONO};color:${BRAND.muted}}
 .sm-file{cursor:pointer}.sm-file:hover{border-color:${BRAND.amber}}
 .sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
@@ -86,7 +90,7 @@ const css = `
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
 .sm-input::placeholder{color:${BRAND.muted}}
 .sm-find .sm-btn{height:auto;border:0;border-left:1px solid ${BRAND.line};border-radius:0}
-.sm-view{position:relative;flex:1 1 auto;min-height:120px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
+.sm-view{position:relative;flex:1 1 auto;min-height:340px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
@@ -348,6 +352,7 @@ class Picker {
         this.result = null;        // {info, previews, view}
         this.pending = null;       // Final's report while edge colour is still running
         this.tab = "pick";
+        this.mode = null;  // stepper mode: plate | subject | render (null = derive from state)
         this.wipe = 0.5;
         this.picks = this.readPicks();
         this.layerHidden = new Set();  // detections hidden from the layer list (keyed by temp mask filename)
@@ -386,17 +391,24 @@ class Picker {
         injectCss();
         const root = el("div", "sm-root");
 
-        // One viewer, always: plate -> pick -> (Preview) -> Render is a loop, not a wizard, so there is no
-        // stepper. A single state line says where things stand; the plate name itself is the change-plate
-        // button (click it to load a different clip), Preview is small/optional, Render is the main action.
+        // Stepper modes: Plate = load/change the plate, Subject = pick/add/cut, Render = output settings.
+        // Each mode shows only its own controls; the viewer stays one canvas underneath.
         this.stateText = el("span", "sm-state-text");
         const stateLine = el("div", "sm-state");
+        this.stepper = el("div", "sm-stepper");
+        this.stepBtns = {};
+        for (const [k, label] of [["plate", "1 Plate"], ["subject", "2 Subject"], ["render", "3 Render"]]) {
+            const b = el("button", null, label); b.type = "button";
+            b.onclick = () => this.goMode(k);
+            b.addEventListener("pointerdown", (e) => e.stopPropagation());
+            this.stepBtns[k] = b; this.stepper.append(b);
+        }
         this.reloadBtn = btn("quiet icon", "reload", "");
         this.reloadBtn.title = "Load the plate again (after changing the clip, crop or resize upstream)";
         this.reloadBtn.onclick = () => this.loadPlate();
         this.advBtn = btn("quiet", "tune", "Advanced");
         this.advBtn.onclick = () => this.toggleAdvanced();
-        stateLine.append(this.stateText, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
+        stateLine.append(this.stepper, this.stateText, el("span", "sm-sp"), this.reloadBtn, this.advBtn);
 
         this.tabs = el("div", "sm-seg sm-ov-tl");
         for (const [k, label] of [["pick", "Pick"], ["result", "Result"]]) {
@@ -544,7 +556,7 @@ class Picker {
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
         this.widget = this.node.addDOMWidget("pro_alpha_ui", "sm-ui", root, {
-            serialize: false, hideOnZoom: false, getMinHeight: () => 440,
+            serialize: false, hideOnZoom: false, getMinHeight: () => 620,
         });
         // The frontend's side panel (Parameters / app mode) draws a copy of each widget and writes ITS width into
         // widget.width; the canvas then sizes our panel to that (~265 px) instead of the node. Always use node width.
@@ -755,7 +767,7 @@ class Picker {
                 }
                 this.writePicks();
                 this.slider.max = info.frames - 1;
-                if (!auto) this.tab = "pick";
+                if (!auto) { this.tab = "pick"; this.mode = "subject"; }
                 await this.seek(Math.min(this.frame, info.frames - 1));
             } catch (e) {
                 if (auto) { this.imgMissing = true; this.render(); }  // hint offers the manual reload
@@ -882,7 +894,13 @@ class Picker {
         this.render();
     }
 
-    /** One viewer, one state line: show what the current state needs, never a step sequence. */
+    goMode(m) {
+        this.mode = m;
+        this.tab = m === "render" && this.result ? "result" : "pick";
+        this.render();
+    }
+
+    /** Stepper modes: each shows only its controls (Plate=load, Subject=pick/cut, Render=output). */
     syncUI() {
         // info alone means a plate is loaded: this.img is only the temp proxy preview, which is gone after a
         // ComfyUI restart (seek fails) while info/picks survive in the workflow. Gating on img made a loaded
@@ -905,23 +923,33 @@ class Picker {
         this.runBtn.classList.add("primary");
         // Never show the empty/drop card once a plate is loaded (info set), whatever tab/img state:
         // changing the plate is the plate-name click (Browse) or the reload button.
-        this.emptyCard.hidden = plate || this.tab === "result";
+        const mode = this.mode || (plate ? "subject" : "plate");
+        for (const [k, b] of Object.entries(this.stepBtns || {})) {
+            b.classList.toggle("on", k === mode);
+            b.classList.toggle("done", (k === "plate" && plate) || (k === "subject" && subject) || (k === "render" && result));
+        }
+        this.emptyCard.hidden = mode !== "plate" || this.tab === "result";
         this.emptyCard.classList.remove("bar");
-        this.emptyTitle.textContent = "Drop plate here";
+        this.emptyTitle.textContent = plate ? "Change plate" : "Drop plate here";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
             : hasPath ? "Plate file is set. Click Load plate to show it here."
             : "Drop a video or image here, click the plate name above to Browse, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
-        this.findEl.hidden = !plate || this.tab !== "pick";
+        this.findEl.hidden = !plate || this.tab !== "pick" || mode !== "subject";
         this.tabs.hidden = !result;
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
-        this.scrub.hidden = this.status.hidden = !this.info;
-        this.actions.hidden = !plate;
-        this.clearBtn.hidden = !subject && !this.picks.cuts.length && !this.picks.adds.length;
-        this.newBtn.hidden = !result;  // once a subject has rendered
+        this.scrub.hidden = !this.info || mode === "plate";
+        this.status.hidden = !this.info || mode === "plate";
+        this.layers.hidden = mode !== "subject";
+        this.actions.hidden = !plate || mode === "plate";
+        this.tabs.hidden = this.tabs.hidden || mode !== "render";
+        // Subject screen = pick/cut tools only; Render screen = output path + Preview/Render only.
+        this.previewBtn.hidden = this.runBtn.hidden = this.outBox.hidden = mode !== "render";
+        this.clearBtn.hidden = mode !== "subject" || (!subject && !this.picks.cuts.length && !this.picks.adds.length);
+        this.newBtn.hidden = mode !== "render" || !result;  // once a subject has rendered
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
     }
 
@@ -1296,6 +1324,7 @@ class Picker {
         if (this.everyone()) { this.picks.frame = this.frame; this.writePicks(); }  // plain LTX preview starts here
         else if (!this.picks.target) { alert(`${TITLE}: click the subject to matte (anything in the plate, or a match after Find).`); return; }
         if (this.picks.stale && !confirm("The plate changed after you picked the subject. Run anyway?")) return;
+        this.mode = "render";
         const r = this.w.render;
         r.value = preview ? "preview chunk" : "full shot";
         try {
@@ -1529,12 +1558,12 @@ class Picker {
                 g.strokeRect(bx, by, w * r.w, h * r.h);
                 g.setLineDash([]);
                 const tag = this.layerName(p);
-                g.font = `600 12px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
-                const tw = g.measureText(tag).width + 12;
+                g.font = `600 10px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
+                const tw = g.measureText(tag).width + 8;
                 g.fillStyle = color;
-                g.beginPath(); g.roundRect(bx + 2, by + 2, tw, 20, 10); g.fill();
+                g.globalAlpha = 0.75; g.beginPath(); g.roundRect(bx + 2, by + 2, tw, 15, 7); g.fill(); g.globalAlpha = 1;
                 g.fillStyle = BRAND.navy;
-                g.fillText(tag, bx + 8, by + 12);
+                g.fillText(tag, bx + 5, by + 10);
             }
         }
         this.updateLayers(subs ? subs.filter((p) => !mergedIds.has(p.id)) : subs, tid, subsAt);
@@ -1552,8 +1581,8 @@ class Picker {
                 const ov = kind === "cuts" ? this.parts[p.token] : null;  // adds are inside the unified matte
                 if (ov) { g.globalAlpha = 0.5; g.drawImage(ov.canvas, r.x, r.y, r.w, r.h); g.globalAlpha = 1; }
                 const px = r.x + p.x * r.w, py = r.y + p.y * r.h;
-                g.fillStyle = color; g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.fill();
-                g.fillStyle = BRAND.navy; g.font = `600 14px ${SANS}`; g.textAlign = "center"; g.textBaseline = "middle";
+                g.globalAlpha = 0.85; g.fillStyle = color; g.beginPath(); g.arc(px, py, 6, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+                g.fillStyle = BRAND.navy; g.font = `600 10px ${SANS}`; g.textAlign = "center"; g.textBaseline = "middle";
                 g.fillText(sym, px, py + 1);
             }
         }
@@ -1617,12 +1646,12 @@ class Picker {
         g.strokeStyle = TARGET; g.lineWidth = 2.5; g.setLineDash([]);
         g.strokeRect(bx, by, (x1 - x0) * r.w, (y1 - y0) * r.h);
         const tag = targetSub ? this.layerName(targetSub) : "target";
-        g.font = `600 12px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
-        const tw = g.measureText(tag).width + 12;
+        g.font = `600 10px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
+        const tw = g.measureText(tag).width + 8;
         g.fillStyle = TARGET;
-        g.beginPath(); g.roundRect(bx + 2, by + 2, tw, 20, 10); g.fill();
+        g.globalAlpha = 0.75; g.beginPath(); g.roundRect(bx + 2, by + 2, tw, 15, 7); g.fill(); g.globalAlpha = 1;
         g.fillStyle = BRAND.navy;
-        g.fillText(tag, bx + 8, by + 12);
+        g.fillText(tag, bx + 5, by + 10);
     }
 
     renderResult(g) {
