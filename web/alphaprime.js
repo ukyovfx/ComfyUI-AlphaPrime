@@ -557,10 +557,10 @@ class Picker {
         this.playBtns = {};
         // Transport: |◀ first frame + ◀ reverse play (one arrow, no bar) + ▶/⏸ play-pause toggle + ▶| last frame.
         for (const [key, t, title, fn] of [
-            ["start", "|\u25C0", "First frame", () => { this.stopPlay(); if (this.info) this.seek(0); }],
+            ["start", "|\u25C0", "First frame", () => { this.stopPlay(); if (this.info) this.seek(this.playRange()[0]); }],
             [-1, "\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
             [1, "\u25B6", "Play (L / Space)", () => this.playDir === 1 && this.playTimer ? this.stopPlay() : this.play(1)],
-            ["end", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.info.frames - 1); }],
+            ["end", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.playRange()[1]); }],
         ]) {
             const b = el("button", null, t); b.type = "button"; b.title = title;
             b.onclick = fn;
@@ -990,6 +990,7 @@ class Picker {
     }
 
     goMode(m) {
+        if (m === "plate") this.stopPlay();  // scrub/transport are hidden there; don't play blind
         this.mode = m;
         this.tab = m === "render" && this.result ? "result" : "pick";
         this.render();
@@ -1210,8 +1211,8 @@ class Picker {
         }
     }
 
-    /** Space over the plate: play/pause at the node's fps (stops on the last frame, or when leaving the pick
-     *  tab). Seeks one frame at a time and waits for its JPEG, so scrubbing stays smooth with no request flood. */
+    /** Space over the plate: play/pause at the node's fps (stops at either end of the play range).
+     *  Seeks one frame at a time and waits for its JPEG, so scrubbing stays smooth with no request flood. */
     syncTransport() {
         for (const [dir, b] of Object.entries(this.playBtns || {}))
             if (dir === "-1" || dir === "1")
@@ -1228,21 +1229,34 @@ class Picker {
         this.playTimer = null; this.playDir = 0; this.syncTransport();
     }
     togglePlay() { this.playTimer ? this.stopPlay() : this.play(1); }
-    /** Play (dir=1) / reverse play (dir=-1) at the node's fps; stops at either end or when leaving the pick tab.
+    /** Frame range playback covers: the rendered range on the Result tab (previews only exist there),
+     *  the whole plate on the Pick tab. Indices into the plate, clamped to it. */
+    playRange() {
+        const last = this.info.frames - 1;
+        if (this.tab !== "result" || !this.result?.info) return [0, last];
+        const first = this.result.info.first_frame - (this.info.first_frame ?? 1);
+        return [Math.max(0, first), Math.min(last, first + this.result.info.frames - 1)];
+    }
+    /** Play (dir=1) / reverse play (dir=-1) at the node's fps, on either tab; stops at either end of the
+     *  play range. Pressing play while parked at the end (the state a finished Render leaves behind)
+     *  restarts from the other end instead of doing nothing.
      *  A seek can stay in flight across a stop/restart: chains are generation-tagged so a restarted chain never
      *  runs alongside the old one (two chains doubled the frame rate). */
     play(dir) {
         this.stopPlay();
-        if (!this.info || this.tab !== "pick") return;
-        if (dir > 0 && this.frame >= this.info.frames - 1) return;
-        if (dir < 0 && this.frame <= 0) return;
+        if (!this.info) return;
+        if (this.tab === "result" && !this.result?.previews?.length) return;  // nothing rendered to play yet
+        const [lo, hi] = this.playRange();
+        if (hi <= lo) return;
+        if (dir > 0 && this.frame >= hi) this.seek(lo);
+        if (dir < 0 && this.frame <= lo) this.seek(hi);
         this.playDir = dir;
         const gen = (this.playGen = (this.playGen || 0) + 1);
         const fps = Math.max(1, Number(this.w.fps?.value) || 24);
         const step = async () => {
             if (!this.playTimer || this.playGen !== gen) return;  // stopped (or restarted) while a seek was pending
             const next = this.frame + dir;
-            if (this.tab !== "pick" || next < 0 || next > this.info.frames - 1) { this.stopPlay(); return; }
+            if (next < lo || next > hi) { this.stopPlay(); return; }
             await this.seek(next);
             if (this.playTimer && this.playGen === gen) this.playTimer = setTimeout(step, 1000 / fps);
         };
@@ -1876,6 +1890,22 @@ class Picker {
         g.fillText(tag, bx + 5, by + 10);
     }
 
+    /** Load one result preview's plate/comp/alpha images (once; shared by renderResult and the preload
+     *  in showResult, so playback never waits on a fetch mid-play). A failed load marks the preview
+     *  _failed instead of retrying forever. */
+    ensurePreview(it) {
+        if (it._failed) return Promise.resolve();
+        it._img = it._img || {};
+        if (!it._loading) {
+            it._loading = Promise.all(["plate", "comp", "alpha"].map((k) =>
+                it._img[k] ? null : loadImage(viewUrl(it[k])).then((im) => (it._img[k] = im))))
+                .then(() => this.render(),
+                      () => { delete it._img; it._failed = true; this.render(); })
+                .finally(() => { delete it._loading; });
+        }
+        return it._loading;
+    }
+
     renderResult(g) {
         const res = this.result;
         const r = this.imageRect();
@@ -1898,11 +1928,8 @@ class Picker {
                 (res.info.out_dir ? ` The matte files are saved in ${res.info.out_dir}.` : "") + " Render again to see it here.";
             return;
         }
-        if (!it._img) {
-            it._img = {};
-            Promise.all(["plate", "comp", "alpha"].map((k) => loadImage(viewUrl(it[k])).then((im) => (it._img[k] = im))))
-                .then(() => this.render(),
-                      () => { delete it._img; it._failed = true; this.render(); });  // no retry loop: _failed stops it
+        if (!it._img?.plate || !it._img[key]) {
+            this.ensurePreview(it);
             this.hint.textContent = "Loading the result preview…";
             return;
         }
@@ -1939,6 +1966,10 @@ class Picker {
         }
         this.pending = null;
         this.result = { info, previews: output.previews || [], view: this.result?.view || "alpha" };
+        // Preload every preview (one at a time, no request flood) so Result playback runs at full rate
+        // instead of stalling on each frame's fetch. Stops if a newer result replaces this one.
+        const res = this.result;
+        (async () => { for (const it of res.previews) { if (this.result !== res) return; await this.ensurePreview(it); } })();
         this.tab = "result";
         if (this.mode !== "plate") this.mode = "render";  // a run from ComfyUI's own Queue button must land on the Render screen too
         this.stopPlay();
