@@ -412,8 +412,12 @@ class AlphaPrimeGenerator(io.ComfyNode):
         if render == RENDER[0] and isinstance(span, dict) and "in" in span and "out" in span and n_video:
             # Span bar (in/out in the picker): render only that range, expanded to include the pick frame
             # so SAM3 tracking still starts from a frame inside the processed range.
-            lo = max(0, min(int(span["in"]), int(span["out"]), pick))
-            hi = min(n_video - 1, max(int(span["in"]), int(span["out"]), pick))
+            # ...and every cut/add prompt frame, or a Shift-add placed outside the span would be dropped
+            # from the render instead of expanding the one matte.
+            part_frames = [int(x["frame"]) for x in (p.get("adds") or []) + (p.get("cuts") or [])
+                           if isinstance(x, dict) and "frame" in x]
+            lo = max(0, min([int(span["in"]), int(span["out"]), pick] + part_frames))
+            hi = min(n_video - 1, max([int(span["in"]), int(span["out"]), pick] + part_frames))
             start, count = lo, hi - lo + 1
         L = min(chunk, E.ltx_frames(count) if count >= chunk else 8 * math.ceil((count - 1) / 8) + 1)
         if render == RENDER[1]:
@@ -511,9 +515,15 @@ class AlphaPrimeGenerator(io.ComfyNode):
             # Target from a detection (box) or from a plain click anywhere (SAM3 point prompt, no Detect needed).
             target = box_track(p["target"]) if "box" in p["target"] else point_track(p["target"])
             in_range = lambda items: [x for x in items if int(x["frame"]) <= last]  # parts first seen after a preview
+            # A detection a Shift-add merged into the matte must not also be tracked as an "other"
+            # (old picks saved before the picker dropped it): that would subtract/paint out the added range.
+            merged = {(int(a["frame"]), int(i)) for a in p.get("adds", []) if isinstance(a, dict)
+                      for i in (a.get("mergedIds") or [])}
+            others_in = [o for o in in_range(p.get("others", []))
+                         if (int(o.get("frame", -1)), int(o.get("id", -2))) not in merged]
             refine_kw = {k: v for k, v in (("adds", union([point_track(a) for a in in_range(p.get("adds", []))])),
                                            ("cuts", union([point_track(c) for c in in_range(p.get("cuts", []))])),
-                                           ("others", union([box_track(o) for o in in_range(p.get("others", []))]))) if v is not None}
+                                           ("others", union([box_track(o) for o in others_in]))) if v is not None}
             ref = g.node("AlphaPrime_Refine", plate=plate.out(0), target=target, vitmatte=vitmatte,
                          erode=erode, dilate=dilate, radius=stabilize_radius, **refine_kw)
             sel, refined, others = ref.out(0), ref.out(1), ref.out(2)

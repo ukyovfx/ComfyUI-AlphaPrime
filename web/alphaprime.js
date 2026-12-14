@@ -198,14 +198,18 @@ function tintMask(img, color) {
     const data = g.getImageData(0, 0, c.width, c.height);
     const [r, gg, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     const hit = new Uint8Array(c.width * c.height);
+    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
     for (let i = 0; i < hit.length; i++) {
         const v = data.data[i * 4];
         hit[i] = v > 127 ? 1 : 0;
+        if (hit[i]) { const x = i % c.width, y = (i / c.width) | 0;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
         data.data[i * 4] = r; data.data[i * 4 + 1] = gg; data.data[i * 4 + 2] = b;
         data.data[i * 4 + 3] = v > 127 ? 255 : 0;
     }
     g.putImageData(data, 0, 0);
-    return { canvas: c, hit, w: c.width, h: c.height };
+    const bounds = x1 < 0 ? null : [x0 / c.width, y0 / c.height, (x1 + 1) / c.width, (y1 + 1) / c.height];
+    return { canvas: c, hit, w: c.width, h: c.height, bounds };
 }
 
 function hideWidget(w) {
@@ -1230,19 +1234,32 @@ class Picker {
                 const [cx, cy, w, h] = p.box;
                 return Math.abs(x - cx) < w / 2 + 0.05 && Math.abs(y - cy) < h / 2 + 0.05;
             };
-            const negSubjects = kind === "adds" ? subjects.filter((p) => p !== target && near(p)) : (target ? [target] : []);
+            // Shift-add ON a detection means "merge that detection into the matte": never put a negative
+            // point inside it, or SAM3 is told to exclude the very thing being added.
+            const clicked = (p) => p.overlay
+                ? p.overlay.hit[Math.floor(y * p.overlay.h) * p.overlay.w + Math.floor(x * p.overlay.w)] === 1
+                : Math.abs(x - p.box[0]) < p.box[2] / 2 && Math.abs(y - p.box[1]) < p.box[3] / 2;
+            const negSubjects = kind === "adds" ? subjects.filter((p) => p !== target && near(p) && !clicked(p))
+                                                : (target ? [target] : []);
             part.neg = negSubjects.map((p) => interiorPoint(p.overlay, x, y)).filter(Boolean);
 
             const out = await this.segmentPoint(part.frame, x, y, part.neg, token);
             part.mask = out.mask;
             const ov = tintMask(await loadImage(viewUrl(out.mask)), kind === "cuts" ? CUT : ADD);
             this.parts[token] = ov;
-            // Safety: an add must not swallow another detection, a cut must not swallow the subject.
-            const victims = kind === "adds" ? subjects.filter((p) => p !== target) : (target ? [target] : []);
-            const bad = victims.find((p) => coverage(ov, p.overlay) > 0.4);
-            part.warning = bad ? (kind === "adds"
-                ? `This add grabbed #${bad.id + 1} ${bad.label || ""}. Ctrl-click it to remove, then click closer to the part.`
-                : "This cut grabbed the subject. Ctrl-click it to remove, then click right on the part to cut.") : null;
+            // An add merges what it covers into the matte; a cut must not swallow the subject.
+            if (kind === "adds") {
+                // A detection the add mostly covers is now part of the one matte: record it (display merges
+                // it, no separate box/overlay) and drop it from the exclusions, or the render would track
+                // it as an "other" and subtract/paint out the added range.
+                part.mergedIds = subjects.filter((p) => p !== target && coverage(ov, p.overlay) > 0.4).map((p) => p.id);
+                const merged = new Set(part.mergedIds);
+                this.picks.others = (this.picks.others || []).filter((o) => !(o.frame === part.frame && merged.has(o.id)));
+                part.warning = null;
+            } else {
+                const bad = target && coverage(ov, target.overlay) > 0.4 ? target : null;
+                part.warning = bad ? "This cut grabbed the subject. Ctrl-click it to remove, then click right on the part to cut." : null;
+            }
             this.writePicks();
             this.render();
         } catch (e) {
@@ -1339,7 +1356,8 @@ class Picker {
         delete this.picks.stale;
         const [tx, ty] = t.box;
         const dist = (p) => Math.hypot(p.box[0] - tx, p.box[1] - ty);
-        this.picks.others = subs.filter((p) => p.id !== t.id).sort((a, b) => dist(a) - dist(b)).slice(0, MAX_OTHERS)
+        const mergedHere = new Set((this.picks.adds || []).filter((a) => a.frame === frame).flatMap((a) => a.mergedIds || []));
+        this.picks.others = subs.filter((p) => p.id !== t.id && !mergedHere.has(p.id)).sort((a, b) => dist(a) - dist(b)).slice(0, MAX_OTHERS)
             .map((p) => ({ id: p.id, frame, box: p.box }));
         this.writePicks();
         this.render();
@@ -1469,29 +1487,19 @@ class Picker {
             const cost = (p) => Math.hypot(p.box[0] - tb[0], p.box[1] - tb[1]) + Math.abs(p.box[3] - tb[3]);
             tid = [...subs].sort((a, b) => cost(a) - cost(b))[0]?.id ?? null;
         }
+        // Shift-added detections are part of the target matte, not separate subjects: no own box/overlay/chip.
+        const mergedIds = new Set((this.picks.adds || []).filter((a) => a.frame === this.frame)
+            .flatMap((a) => a.mergedIds || []));
         if (subs) {
             for (const p of subs) {
+                if (p.id === tid || mergedIds.has(p.id)) continue;  // target drawn as one unified matte below
                 if (this.layerHidden.has(keyOf(p))) continue;
                 const isT = p.id === tid, isH = p.id === this.hoverId;
                 const color = isT ? TARGET : COLORS[p.id % COLORS.length];
                 if (p.overlay) {
-                    if (isT) {
-                        // Checkerboard inside the selected mask so the matte area reads instantly.
-                        const chk = document.createElement("canvas"); chk.width = chk.height = 16;
-                        const cg = chk.getContext("2d");
-                        cg.fillStyle = "rgba(245,245,245,0.5)"; cg.fillRect(0, 0, 16, 16);
-                        cg.fillStyle = "rgba(138,138,138,0.5)"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
-                        const tmp = document.createElement("canvas"); tmp.width = r.w; tmp.height = r.h;
-                        const tg = tmp.getContext("2d");
-                        tg.fillStyle = tg.createPattern(chk, "repeat"); tg.fillRect(0, 0, r.w, r.h);
-                        tg.globalCompositeOperation = "destination-in";
-                        tg.drawImage(p.overlay.canvas, 0, 0, r.w, r.h);
-                        g.drawImage(tmp, r.x, r.y);  // pattern colours already carry 50% alpha
-                    } else {
-                        g.globalAlpha = isH ? 0.35 : 0.18;
-                        g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
-                        g.globalAlpha = 1;
-                    }
+                    g.globalAlpha = isH ? 0.35 : 0.18;
+                    g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
+                    g.globalAlpha = 1;
                 }
                 const [cx, cy, w, h] = p.box;
                 const bx = r.x + (cx - w / 2) * r.w, by = r.y + (cy - h / 2) * r.h;
@@ -1509,11 +1517,10 @@ class Picker {
                 g.fillText(tag, bx + 8, by + 12);
             }
         }
-        this.updateLayers(subs, tid, subsAt);
+        this.updateLayers(subs ? subs.filter((p) => !mergedIds.has(p.id)) : subs, tid, subsAt);
+        this.drawUnifiedMatte(g, r, subs, tid);
         const pt = this.picks.target;
         if (pt && !pt.box && pt.frame === this.frame) {
-            const ov = this.parts[pt.token];
-            if (ov) { g.globalAlpha = 0.55; g.drawImage(ov.canvas, r.x, r.y, r.w, r.h); g.globalAlpha = 1; }
             const px = r.x + pt.x * r.w, py = r.y + pt.y * r.h;
             g.strokeStyle = TARGET; g.lineWidth = 3;
             g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.stroke();
@@ -1522,7 +1529,7 @@ class Picker {
         for (const [kind, color, sym] of [["cuts", CUT, "×"], ["adds", ADD, "+"]]) {
             for (const p of this.picks[kind]) {
                 if (p.frame !== this.frame) continue;
-                const ov = this.parts[p.token];
+                const ov = kind === "cuts" ? this.parts[p.token] : null;  // adds are inside the unified matte
                 if (ov) { g.globalAlpha = 0.5; g.drawImage(ov.canvas, r.x, r.y, r.w, r.h); g.globalAlpha = 1; }
                 const px = r.x + p.x * r.w, py = r.y + p.y * r.h;
                 g.fillStyle = color; g.beginPath(); g.arc(px, py, 9, 0, Math.PI * 2); g.fill();
@@ -1547,6 +1554,54 @@ class Picker {
             : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
             : !this.picks.target ? "Click a detection, or anything else, to matte it. Other detections are excluded."
             : "Fix the pick: Alt-click cuts a part, Shift-click adds one (the glass, the table), Ctrl-click removes. Then Preview.";
+    }
+
+    /** The one matte: target + Shift-adds - Alt-cuts, one checkerboard and one expanded box.
+     *  Same union the render builds (build_selection), so what is shown is what is matted. */
+    drawUnifiedMatte(g, r, subs, tid) {
+        if (this.maskHidden) return;
+        const pt = this.picks.target;
+        const targetSub = subs && tid != null ? subs.find((p) => p.id === tid) : null;
+        const overlays = [];
+        if (targetSub?.overlay && !this.layerHidden.has(keyOf(targetSub))) overlays.push(targetSub.overlay);
+        else if (pt && !pt.box && pt.frame === this.frame && this.parts[pt.token]) overlays.push(this.parts[pt.token]);
+        for (const a of this.picks.adds || [])
+            if (a.frame === this.frame && this.parts[a.token]) overlays.push(this.parts[a.token]);
+        if (!overlays.length) return;
+        const W = Math.max(1, Math.round(r.w)), H = Math.max(1, Math.round(r.h));
+        const mask = document.createElement("canvas"); mask.width = W; mask.height = H;
+        const mg = mask.getContext("2d");
+        for (const ov of overlays) mg.drawImage(ov.canvas, 0, 0, W, H);
+        mg.globalCompositeOperation = "destination-out";
+        for (const c of this.picks.cuts || [])
+            if (c.frame === this.frame && this.parts[c.token]) mg.drawImage(this.parts[c.token].canvas, 0, 0, W, H);
+        const chk = document.createElement("canvas"); chk.width = chk.height = 16;
+        const cg = chk.getContext("2d");
+        cg.fillStyle = "rgba(245,245,245,0.5)"; cg.fillRect(0, 0, 16, 16);
+        cg.fillStyle = "rgba(138,138,138,0.5)"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
+        const tmp = document.createElement("canvas"); tmp.width = W; tmp.height = H;
+        const tg = tmp.getContext("2d");
+        tg.fillStyle = tg.createPattern(chk, "repeat"); tg.fillRect(0, 0, W, H);
+        tg.globalCompositeOperation = "destination-in";
+        tg.drawImage(mask, 0, 0);
+        g.drawImage(tmp, r.x, r.y, r.w, r.h);
+        // One box around the whole matte: target box expanded by every added range.
+        let [x0, y0, x1, y1] = [1, 1, 0, 0];
+        const grow = (b) => { if (!b) return;
+            x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); };
+        if (targetSub) { const [cx, cy, w, h] = targetSub.box; grow([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]); }
+        for (const ov of overlays) grow(ov.bounds);
+        if (x1 <= x0 || y1 <= y0) return;
+        const bx = r.x + x0 * r.w, by = r.y + y0 * r.h;
+        g.strokeStyle = TARGET; g.lineWidth = 2.5; g.setLineDash([]);
+        g.strokeRect(bx, by, (x1 - x0) * r.w, (y1 - y0) * r.h);
+        const tag = targetSub ? this.layerName(targetSub) : "target";
+        g.font = `600 12px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
+        const tw = g.measureText(tag).width + 12;
+        g.fillStyle = TARGET;
+        g.beginPath(); g.roundRect(bx + 2, by + 2, tw, 20, 10); g.fill();
+        g.fillStyle = BRAND.navy;
+        g.fillText(tag, bx + 8, by + 12);
     }
 
     renderResult(g) {
