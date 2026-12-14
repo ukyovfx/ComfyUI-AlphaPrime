@@ -97,7 +97,7 @@ const css = `
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0ae0;border-radius:8px;padding:6px 10px;pointer-events:none;font:12px/1.45 ${SANS};color:#e8e8e8}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -531,7 +531,10 @@ class Picker {
             if (e.buttons && this.tab === "result") return this.onPointer(e);
             if (!e.buttons && this.tab === "pick") this.hoverAt(e);
         });
-        this.canvas.addEventListener("pointerleave", () => { if (this.hoverId != null) { this.hoverId = null; this.render(); } });
+        this.canvas.addEventListener("pointerleave", () => {
+            this.canvas.style.cursor = "";
+            if (this.hoverId != null || this.hoverMarker) { this.hoverId = null; this.hoverMarker = null; this.render(); }
+        });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
         new ResizeObserver(() => this.render()).observe(view);
 
@@ -792,7 +795,8 @@ class Picker {
                 const info = await this.helper((images, firstFrame) => ({
                     pp: { class_type: "AlphaPrime_PlateProxy", inputs: { images, width: 960, first_frame: firstFrame } },
                 }), "pp", "alphaprime_plate");
-                const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
+                const prevFp = this.picks.view?.fingerprint || this.picks.plate;
+                const changed = prevFp && prevFp !== info.fingerprint;
                 this.info = info;
                 this.loadedSrc = this.plateSrc();
                 this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
@@ -804,6 +808,10 @@ class Picker {
                     this.result = null; this.frame = 0;
                     if (this.promptBox) this.promptBox.value = "";
                 }
+                // Span belongs to the previous plate too: a changed plate cleared it above; an
+                // out-of-range span (old workflow, shorter clip) must not survive either.
+                const sp = this.picks.span;
+                if (sp && (sp.in < 0 || sp.out >= info.frames || sp.in > sp.out)) delete this.picks.span;
                 this.writePicks();
                 this.slider.max = info.frames - 1;
                 if (!auto) { this.tab = "pick"; this.mode = "subject"; }
@@ -998,6 +1006,7 @@ class Picker {
     async seek(f) {
         if (!this.info) return this.render();
         this.frame = Math.max(0, Math.min(f, this.info.frames - 1));
+        this.hoverMarker = null;  // marker indices are per-frame; a stale hover must not light another frame's marker
         this.slider.value = this.frame;
         this.updateMarkers();
         this.frameLabel.textContent = `frame ${this.num(this.frame)}  (${this.frame + 1} / ${this.info.frames})`;
@@ -1046,12 +1055,13 @@ class Picker {
             d.title = `Render span: frames ${this.num(sp.in)}-${this.num(sp.out)}`;
             kids.push(d);
         }
-        for (const c of [...(this.picks.cuts || []), ...(this.picks.adds || [])]) {
-            const d = el("i", c.warning ? "bad" : null);
+        for (const kind of ["cuts", "adds"]) (this.picks[kind] || []).forEach((c, i) => {
+            const d = el("i", c.warning ? "bad pick" : "pick");
             d.style.left = `${(c.frame / total) * 100}%`;
-            d.title = c.warning ? `frame ${this.num(c.frame)}: ${c.warning}` : `pick on frame ${this.num(c.frame)}`;
+            d.title = `${kind === "cuts" ? "Cut" : "Add"} on frame ${this.num(c.frame)}${c.warning ? `: ${c.warning}` : ""} — click to delete`;
+            d.onclick = (e) => { e.stopPropagation(); this.removePart(kind, i); };
             kids.push(d);
-        }
+        });
         for (const f of this.picks.failedFrames || []) {
             const d = el("i", "bad"); d.style.left = `${(f / total) * 100}%`;
             d.title = `failed on frame ${this.num(f)}`; kids.push(d);
@@ -1082,7 +1092,12 @@ class Picker {
             ? p.overlay.hit[Math.floor(y * p.overlay.h) * p.overlay.w + Math.floor(x * p.overlay.w)] === 1
             : Math.abs(x - p.box[0]) < p.box[2] / 2 && Math.abs(y - p.box[1]) < p.box[3] / 2);
         const id = hit && !this.layerHidden.has(keyOf(hit)) ? hit.id : null;
-        if (id !== this.hoverId) { this.hoverId = id; this.render(); }
+        const mk = this.markerAt(x, y);
+        const mkKey = mk ? `${mk.kind}:${mk.i}` : null;
+        this.canvas.style.cursor = mk ? "pointer" : "";
+        if (id !== this.hoverId || mkKey !== this.hoverMarker) {
+            this.hoverId = id; this.hoverMarker = mkKey; this.render();
+        }
     }
 
     /** Space over the plate: play/pause at the node's fps (stops on the last frame, or when leaving the pick
@@ -1365,6 +1380,8 @@ class Picker {
         if (x < 0 || x > 1 || y < 0 || y > 1 || e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
         if (e.ctrlKey || e.metaKey) return this.removeNearest(x, y);
+        const mk = this.markerAt(x, y);  // plain click on a +/x marker deletes just that add/cut
+        if (mk && !e.altKey && !e.shiftKey) return this.removePart(mk.kind, mk.i);
         if (e.altKey) return this.addPart("cuts", x, y);
         if (e.shiftKey) return this.addPart("adds", x, y);
         this.pickSubject(x, y);
@@ -1513,16 +1530,41 @@ class Picker {
         this.render();
     }
 
-    removeNearest(x, y) {
+    /** The add/cut marker under (x, y) on this frame, within a 11px click radius, else null. */
+    markerAt(x, y) {
+        const r = this.imageRect();
         let best = null;
         for (const kind of ["cuts", "adds"]) {
-            this.picks[kind].forEach((p, i) => {
+            (this.picks[kind] || []).forEach((p, i) => {
                 if (p.frame !== this.frame) return;
-                const dist = Math.hypot(p.x - x, p.y - y);
-                if (dist < 0.03 && (!best || dist < best.dist)) best = { kind, i, dist };
+                const dist = Math.hypot((p.x - x) * r.w, (p.y - y) * r.h);
+                if (dist <= 11 && (!best || dist < best.dist)) best = { kind, i, dist };
             });
         }
-        if (best) { this.picks[best.kind].splice(best.i, 1); this.writePicks(); this.render(); }
+        return best;
+    }
+
+    /** Delete one add/cut. A deleted add's merged detections go back to `others` (excluded),
+     *  or LTX would keep them as attached to the target. Undo (Ctrl+Z) restores via writePicks. */
+    removePart(kind, i) {
+        const [gone] = (this.picks[kind] || []).splice(i, 1);
+        if (!gone) return;
+        if (gone.token) delete this.parts[gone.token];
+        if (kind === "adds" && gone.mergedIds?.length && this.picks.target) {
+            const subs = this.frameSubjects?.[gone.frame] || (this.picks.detect?.frame === gone.frame ? this.subjects : []);
+            for (const id of gone.mergedIds) {
+                const p = subs.find((q) => q.id === id);
+                if (p && id !== this.picks.target.id && !this.picks.others.some((o) => o.id === id && o.frame === gone.frame))
+                    this.picks.others.push({ id, frame: gone.frame, box: p.box });
+            }
+        }
+        this.hoverMarker = null;
+        this.writePicks(); this.render();
+    }
+
+    removeNearest(x, y) {
+        const mk = this.markerAt(x, y);
+        if (mk) this.removePart(mk.kind, mk.i);
     }
 
     // ------------------------------------------------------------ drawing
@@ -1590,15 +1632,17 @@ class Picker {
             g.fillStyle = TARGET; g.beginPath(); g.arc(px, py, 3, 0, Math.PI * 2); g.fill();
         }
         for (const [kind, color, sym] of [["cuts", CUT, "×"], ["adds", ADD, "+"]]) {
-            for (const p of this.picks[kind]) {
-                if (p.frame !== this.frame) continue;
+            this.picks[kind].forEach((p, i) => {
+                if (p.frame !== this.frame) return;
                 const ov = kind === "cuts" ? this.parts[p.token] : null;  // adds are inside the unified matte
                 if (ov) { g.globalAlpha = 0.5; g.drawImage(ov.canvas, r.x, r.y, r.w, r.h); g.globalAlpha = 1; }
                 const px = r.x + p.x * r.w, py = r.y + p.y * r.h;
-                g.globalAlpha = 0.85; g.fillStyle = color; g.beginPath(); g.arc(px, py, 6, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+                const hov = this.hoverMarker === `${kind}:${i}`;
+                g.globalAlpha = 0.85; g.fillStyle = color; g.beginPath(); g.arc(px, py, hov ? 8 : 6, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+                if (hov) { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 8, 0, Math.PI * 2); g.stroke(); }
                 g.fillStyle = BRAND.navy; g.font = `600 10px ${SANS}`; g.textAlign = "center"; g.textBaseline = "middle";
                 g.fillText(sym, px, py + 1);
-            }
+            });
         }
         if (this.waiting) {
             this.hint.style.background = "#4a3514e6";
@@ -1617,7 +1661,8 @@ class Picker {
             : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
             : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
             : !this.picks.target ? "Click a detection, or anything else, to matte it. Other detections are excluded."
-            : "Fix the pick: Alt-click cuts a part, Shift-click adds one (the glass, the table), Ctrl-click removes. Then Preview.";
+            : this.hoverMarker ? "Click this marker to delete just that add/cut. (Ctrl+Z undoes.)"
+            : "Fix the pick: Alt-click cuts a part, Shift-click adds one (the glass, the table). Click a +/× marker to delete it. Then Preview.";
     }
 
     /** The one matte: target + Shift-adds - Alt-cuts, one checkerboard and one expanded box.
