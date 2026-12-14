@@ -778,7 +778,9 @@ class Picker {
             }
         } catch { /* route missing (restart ComfyUI): use the path as given, whole file */ }
         set("plate_path", p); set("plate_first", first); set("plate_last", last); set("first_frame", first || 1);
-        return this.loadPlate();
+        // Picking a file IS the load: no separate "Load plate" press after Browse/drop.
+        // queue=true so a load still running for the previous plate cannot swallow this one.
+        return this.loadPlate(false, true);
     }
 
     async browsePlate() {
@@ -786,6 +788,8 @@ class Picker {
         // ONE frame of a sequence auto-expands to the #### pattern (setPlatePath -> seqinfo).
         // Only when that is unavailable (headless/remote server) fall back to a browser file
         // input + upload; multi-selecting the sequence frames patternizes the same way.
+        this.browseBtn.disabled = true;
+        this.browseBtn.label.textContent = "Browsing…";
         try {
             const cur = this.w.plate_path?.value || "";
             const dir = cur.replace(/[#][^\\/]*$/, "").replace(/[\\/][^\\/]*$/, "");
@@ -795,10 +799,16 @@ class Picker {
             });
             const data = await res.json().catch(() => ({}));
             if (data.cancelled) return;
-            if (res.ok && data.path) return this.setPlatePath(data.path);
+            // setPlatePath loads the picked plate by itself (and moves to Subject): the
+            // user never presses "Load plate" after Browse.
+            if (res.ok && data.path) return await this.setPlatePath(data.path);
             // Any non-OK (404/405 route missing before restart, 501 no dialog) falls through
             // to the upload multi-select below instead of dead-ending on an alert.
         } catch { /* network error: same fallback */ }
+        finally {
+            this.browseBtn.disabled = false;
+            this.browseBtn.label.textContent = "Browse file…";
+        }
         const input = el("input"); input.type = "file"; input.multiple = true;
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
         input.onchange = async () => {
@@ -809,7 +819,7 @@ class Picker {
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
                 if (!data.path) throw new Error(data.error || "the server returned no path");
-                this.setPlatePath(data.path);
+                await this.setPlatePath(data.path);  // auto-loads, same as the native dialog path
             } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
         };
         input.click();
@@ -818,8 +828,18 @@ class Picker {
     /** Load (or reload) the plate proxy. `auto` = the restart recovery in seek(): no alert on failure
      *  (opening a workflow must not pop one), the manual-reload hint stays instead, and the current
      *  tab/frame/picks are kept. Concurrent calls share the one in-flight load. */
-    async loadPlate(auto = false) {
-        if (this.plateLoad) return this.plateLoad;
+    async loadPlate(auto = false, queue = false) {
+        if (this.plateLoad) {
+            if (!queue) return this.plateLoad;
+            // A load for the previous plate is still running (e.g. restart auto-reload):
+            // sharing it would silently drop the plate Browse just picked, leaving the old
+            // plate on screen until "Load plate" was pressed by hand. Load the new one next.
+            const running = this.plateLoad;
+            return running.catch(() => {}).then(() => {
+                if (this.plateLoad === running) this.plateLoad = null;
+                return this.loadPlate(auto);
+            });
+        }
         this.plateLoad = (async () => {
             this.loadBtn.disabled = true;
             this.loadBtn.label.textContent = "Loading…";
@@ -974,7 +994,7 @@ class Picker {
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
-            : hasPath ? "Plate file is set. Click Load plate to show it here."
+            : hasPath ? "Browse loads the picked file automatically. Load plate is only for a path typed above."
             : "Drop a video or image here, click the plate name above to Browse, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
         this.findEl.hidden = !plate || this.tab !== "pick" || mode !== "subject";
