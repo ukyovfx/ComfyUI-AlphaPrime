@@ -66,7 +66,7 @@ const css = `
 .sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
 .sm-empty-title{font:700 16px/1.2 ${SANS};color:${BRAND.text}}
 .sm-empty-text{font:12.5px/1.45 ${SANS};color:${BRAND.muted};max-width:46ch}
-.sm-btn.big{--h:38px;padding:0 20px;font-size:13.5px}
+.sm-btn.big{--h:38px;height:var(--h);padding:0 20px;font-size:13.5px}
 .sm-btn.icon{padding:0;width:30px}
 .sm-btn,.sm-find,.sm-seg{--h:30px;height:var(--h);box-sizing:border-box;border-radius:8px}
 .sm-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.text};cursor:pointer;font:600 12px/1 ${SANS};white-space:nowrap;text-decoration:none}
@@ -415,7 +415,7 @@ class Picker {
         this.emptyCard = el("div", "sm-empty");
         this.emptyTitle = el("div", "sm-empty-title", "Drop plate here");
         this.emptyText = el("div", "sm-empty-text");
-        this.browseBtn = btn("", "plate", "Browse file…");
+        this.browseBtn = btn("big", "plate", "Browse file…");
         this.browseBtn.onclick = () => this.browsePlate();
         const emptyActions = el("div", "sm-empty-actions");
         emptyActions.append(this.loadBtn, this.browseBtn);
