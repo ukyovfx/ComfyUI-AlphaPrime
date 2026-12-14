@@ -56,7 +56,7 @@ const css = `
 .sm-root [hidden]{display:none!important}
 .sm-sp{flex:1 1 0;min-width:0}
 .sm-stepper{display:flex;align-items:center;gap:8px;min-height:30px}
-.sm-st{display:flex;align-items:center;gap:7px;font:600 12.5px/1 ${SANS};color:${BRAND.muted};white-space:nowrap}
+.sm-st{display:flex;align-items:center;gap:7px;font:600 12.5px/1 ${SANS};color:${BRAND.muted};white-space:nowrap;background:none;border:0;padding:4px 2px;cursor:pointer}.sm-st:hover{color:${BRAND.text}}.sm-st:focus-visible{outline:2px solid ${BRAND.purple};outline-offset:2px;border-radius:6px}
 .sm-st-dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;box-sizing:border-box;border:1.5px solid ${BRAND.line};font:700 10.5px/1 ${SANS};color:${BRAND.muted}}
 .sm-st.now{color:${BRAND.text}}.sm-st.now .sm-st-dot{background:${BRAND.purple};border-color:${BRAND.purple};color:${BRAND.navy}}
 .sm-st.done .sm-st-dot{border-color:${BRAND.good};color:${BRAND.good};font-size:0}.sm-st.done .sm-st-dot::before{content:"✓";font-size:12px}
@@ -386,8 +386,12 @@ class Picker {
         const stepper = el("div", "sm-stepper");
         [["plate", "Plate"], ["subject", "Subject"], ["render", "Render"]].forEach(([k, label], i) => {
             if (i) stepper.append(el("i", "sm-st-line"));
-            const s = el("div", "sm-st");
+            const s = el("button", "sm-st");
+            s.type = "button";
+            s.title = `Go to ${label}`;
             s.append(el("span", "sm-st-dot", String(i + 1)), el("span", null, label));
+            s.onclick = () => this.goStep(k);
+            for (const ev of ["pointerdown", "mousedown"]) s.addEventListener(ev, (e) => e.stopPropagation());
             this.steps[k] = s;
             stepper.append(s);
         });
@@ -682,7 +686,7 @@ class Picker {
             }
             this.writePicks();
             this.slider.max = info.frames - 1;
-            this.tab = "pick";
+            this.tab = "pick"; this.stepOverride = null;
             this.seek(Math.min(this.frame, info.frames - 1));
         } catch (e) {
             alert(`${TITLE}: could not load the plate\n${e.message}`);
@@ -785,24 +789,33 @@ class Picker {
         this.render();
     }
 
+    /** Stepper navigation: jump back to change the plate, re-pick the subject, or view/run the render. */
+    goStep(k) {
+        this.stepOverride = k;
+        if (k === "render" && this.result) this.tab = "result";
+        else this.tab = "pick";
+        if (k === "subject" && this.picks.target) this.seek(this.picks.target.frame);
+        else this.render();
+    }
+
     /** Show only what the current step needs (first-time users see one next action, never the whole toolbar). */
     syncUI() {
         const plate = !!(this.info && this.img), subject = !!this.picks.target || this.everyone(), result = !!this.result;
-        const now = !plate ? "plate" : !subject ? "subject" : "render";
+        const now = this.stepOverride || (!plate ? "plate" : !subject ? "subject" : "render");
         for (const [k, s] of Object.entries(this.steps)) {
             const done = k === "plate" ? plate : k === "subject" ? subject : result;
             s.classList.toggle("done", done && k !== now);
             s.classList.toggle("now", k === now);
         }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
-        this.emptyCard.hidden = plate || this.tab === "result";
+        this.emptyCard.hidden = (plate && now !== "plate") || this.tab === "result";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
             : hasPath ? "Plate file is set. Click Load plate to show it here."
             : "Drop a video or image here, Browse for a file, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
-        this.findEl.hidden = !plate || this.tab !== "pick";
+        this.findEl.hidden = !plate || this.tab !== "pick" || now === "plate";
         this.tabs.hidden = !result;
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
@@ -964,7 +977,7 @@ class Picker {
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
             this.subjects = subjects;
             this.writePicks();
-            this.tab = "pick";
+            this.tab = "pick"; this.stepOverride = null;
             this.render();
         } catch (e) {
             alert(`${TITLE}: detection failed\n${e.message}`);
@@ -1162,6 +1175,7 @@ class Picker {
      *  target later, and then LTX would keep it as attached). Each exclusion costs a SAM3 track, so keep
      *  the nearest MAX_OTHERS. */
     selectSubject(t, subs) {
+        this.stepOverride = null;
         this.picks.target = { id: t.id, frame: this.frame, box: t.box };
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
@@ -1208,6 +1222,7 @@ class Picker {
     /** Click anywhere that is not a detection: SAM3 segments that point and it becomes the target. */
     async pickPoint(x, y) {
         const token = Math.random().toString(36).slice(2, 10);
+        this.stepOverride = null;
         const t = { frame: this.frame, x, y, points: [[x, y]], neg: [], token };
         this.picks.target = t;
         this.picks.plate = this.info?.fingerprint;
@@ -1264,8 +1279,13 @@ class Picker {
         const d = this.picks.detect;
         // This frame's detections (Shift+Find stores one set per frame), not only the pick frame's: scrubbing
         // must not blank the boxes and masks.
-        const subs = this.maskHidden ? null : (this.frameSubjects?.[this.frame]
+        let subs = this.maskHidden ? null : (this.frameSubjects?.[this.frame]
             || (d && d.frame === this.frame ? this.subjects : null));
+        if (!subs && !this.maskHidden && this.frameSubjects) {
+            // Keep detections visible on frames that were never Find targets: show the nearest stored set.
+            const keys = Object.keys(this.frameSubjects).map(Number).filter((f) => this.frameSubjects[f]?.length);
+            if (keys.length) subs = this.frameSubjects[keys.sort((a, b) => Math.abs(a - this.frame) - Math.abs(b - this.frame))[0]];
+        }
         let tid = this.picks.target?.box ? this.picks.target.id : null;
         if (subs && this.picks.target?.box && this.frame !== this.picks.target.frame) {
             // Off the pick frame ids mean nothing: the subject nearest the target's box is the target.
