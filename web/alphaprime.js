@@ -429,7 +429,7 @@ class Picker {
         this.newBtn.title = "Done with this subject? Keeps its files, clears the picks, and renders the next subject " +
             "(another person on the same plate) into its own folder (filename_prefix _2, _3...)";
         this.newBtn.onclick = () => this.newSubject();
-        this.previewBtn = btn("", "preview", "Preview 49 frames");
+        this.previewBtn = btn("", "preview", "Preview");
         this.previewBtn.onclick = () => this.queue(true);
         this.runBtn = btn("", "run", "Render full shot");
         this.runBtn.onclick = () => this.queue(false);
@@ -445,6 +445,7 @@ class Picker {
         this.canvas.addEventListener("keydown", (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
             if (e.key.toLowerCase() === "h") { this.maskHidden = !this.maskHidden; this.render(); }
+            if (e.key === " ") { e.preventDefault(); this.togglePlay(); }
         });
         this.canvas.addEventListener("pointermove", (e) => { if (e.buttons && this.tab === "result") this.onPointer(e); });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -1222,7 +1223,7 @@ class Picker {
                 `(${this.w.edge_colour?.value}) on the CPU, see the progress bar. The result shows here when it is done.`;
             return;
         }
-        if (!res || !res.previews.length) { this.hint.textContent = "Run Preview 49 frames or Render full shot to see the result here."; return; }
+        if (!res || !res.previews.length) { this.hint.textContent = "Preview or Render to see the result."; return; }
         const items = res.previews;
         const first = res.info.first_frame - (this.info?.first_frame ?? 1);
         // nearest preview to the scrubber frame (first is the processed range's index offset)
