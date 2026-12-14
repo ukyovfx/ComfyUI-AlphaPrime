@@ -403,6 +403,13 @@ class AlphaPrimeGenerator(io.ComfyNode):
         pick = int(p["target"]["frame"]) if not everyone else int(p.get("frame", 0))
         start = 0 if render == RENDER[0] and (track_backward or everyone) else pick
         count = n_video - start
+        span = p.get("span") or {}
+        if render == RENDER[0] and isinstance(span, dict) and "in" in span and "out" in span and n_video:
+            # Span bar (in/out in the picker): render only that range, expanded to include the pick frame
+            # so SAM3 tracking still starts from a frame inside the processed range.
+            lo = max(0, min(int(span["in"]), int(span["out"]), pick))
+            hi = min(n_video - 1, max(int(span["in"]), int(span["out"]), pick))
+            start, count = lo, hi - lo + 1
         L = min(chunk, E.ltx_frames(count) if count >= chunk else 8 * math.ceil((count - 1) / 8) + 1)
         if render == RENDER[1]:
             count = min(count, L)

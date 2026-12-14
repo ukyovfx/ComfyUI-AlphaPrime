@@ -82,7 +82,7 @@ const css = `
 .sm-btn.primary:disabled svg{fill:currentColor}
 .sm-btn:disabled:hover{background:${BRAND.navy2};border-color:${BRAND.line}}
 .sm-btn:focus-visible,.sm-seg button:focus-visible,.sm-about summary:focus-visible{outline:2px solid ${BRAND.purple};outline-offset:2px}
-.sm-find{width:240px;max-width:calc(100% - 20px);display:flex;align-items:stretch;border:1px solid ${BRAND.line};background:${BRAND.navy};overflow:hidden}
+.sm-find{width:240px;max-width:min(240px,calc(100% - 150px));min-width:140px;display:flex;align-items:stretch;border:1px solid ${BRAND.line};background:${BRAND.navy};overflow:hidden}
 .sm-find:focus-within{border-color:${BRAND.purple}}
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
 .sm-input::placeholder{color:${BRAND.muted}}
@@ -92,7 +92,7 @@ const css = `
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-markers{position:relative;height:6px}.sm-markers i{position:absolute;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-scrub{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sm-markers{flex-basis:100%}.sm-scrub{font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{flex:1;accent-color:${BRAND.purple}}
+.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;accent-color:${BRAND.purple};margin:0}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber}66;transform:none;width:auto}.sm-span-btns{display:flex;gap:4px}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -449,7 +449,7 @@ class Picker {
 
         this.clearBtn = btn("quiet", "clear", "Clear picks");
         this.clearBtn.onclick = () => {
-            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, layerNames: this.picks.layerNames };
+            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, layerNames: this.picks.layerNames, span: this.picks.span };
             this.writePicks(); this.render();
         };
         this.newBtn = btn("quiet", "next", "New subject");
@@ -473,8 +473,14 @@ class Picker {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
             if (e.key.toLowerCase() === "h") { this.maskHidden = !this.maskHidden; this.render(); }
             if (e.key === " ") { e.preventDefault(); this.togglePlay(); }
+            if (e.key.toLowerCase() === "i") this.setSpan("in");
+            if (e.key.toLowerCase() === "o") this.setSpan("out");
         });
-        this.canvas.addEventListener("pointermove", (e) => { if (e.buttons && this.tab === "result") this.onPointer(e); });
+        this.canvas.addEventListener("pointermove", (e) => {
+            if (e.buttons && this.tab === "result") return this.onPointer(e);
+            if (!e.buttons && this.tab === "pick") this.hoverAt(e);
+        });
+        this.canvas.addEventListener("pointerleave", () => { if (this.hoverId != null) { this.hoverId = null; this.render(); } });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
         new ResizeObserver(() => this.render()).observe(view);
 
@@ -485,7 +491,15 @@ class Picker {
         this.slider.oninput = () => this.seek(+this.slider.value);
         this.frameLabel = el("span", null, "frame 1");
         this.markers = el("div", "sm-markers");
-        this.scrub.append(this.slider, this.markers, this.frameLabel);
+        this.spanBtns = el("div", "sm-span-btns");
+        for (const [t, title, fn] of [["In", "Render from this frame (I)", () => this.setSpan("in")],
+                                     ["Out", "Render to this frame (O)", () => this.setSpan("out")],
+                                     ["All", "Render the full shot", () => this.setSpan(null)]]) {
+            const b = el("button", null, t); b.type = "button"; b.title = title; b.onclick = fn;
+            b.addEventListener("pointerdown", (e) => e.stopPropagation());
+            this.spanBtns.append(b);
+        }
+        this.scrub.append(this.slider, this.frameLabel, this.markers, this.spanBtns);
 
         this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
@@ -590,7 +604,8 @@ class Picker {
         const big = !iw || iw > bw || ih > bh;
         grey(this.w.native_edges, !big);
         grey(this.w.clean_plate_lora, this.w.edge_colour?.value !== "perfect");  // v15: only perfect uses it
-        this.runBtn.title = everyone ? "Matte the whole plate with plain LTX (everyone in frame) and save the files"
+        this.runBtn.title = this.picks.span ? `Render span frames ${this.num(this.picks.span.in)}-${this.num(this.picks.span.out)}`
+            : everyone ? "Matte the whole plate with plain LTX (everyone in frame) and save the files"
             : (this.w.track_backward?.value ?? true)
             ? "Matte the whole plate (picks are tracked backward and forward) and save the files"
             : "Matte every frame from the pick frame to the end and save the files";
@@ -779,7 +794,7 @@ class Picker {
                      `subject renders into ${next}.`)) return;
         w.value = next;
         this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt,
-                       view: this.picks.view, layerNames: this.picks.layerNames };
+                       view: this.picks.view, layerNames: this.picks.layerNames, span: this.picks.span };
         this.parts = {};
         this.result = null;
         this.pending = null;
@@ -875,12 +890,7 @@ class Picker {
         if (!this.info) return this.render();
         this.frame = Math.max(0, Math.min(f, this.info.frames - 1));
         this.slider.value = this.frame;
-        if (this.markers && this.info) {
-            const total = Math.max(1, this.info.frames - 1);
-            this.markers.replaceChildren(...[...(this.picks.cuts||[]), ...(this.picks.adds||[])].map((c) => {
-                const d = el("i"); d.style.left = `${(c.frame / total) * 100}%`; return d;
-            }));
-        }
+        this.updateMarkers();
         this.frameLabel.textContent = `frame ${this.num(this.frame)}  (${this.frame + 1} / ${this.info.frames})`;
         if (this.tab === "pick") {
             const want = this.frame;
@@ -894,6 +904,57 @@ class Picker {
             }
         }
         this.render();
+    }
+
+    /** Span (in/out): full Render covers only this range. Stored in picks so it survives reopen. */
+    setSpan(which) {
+        if (!this.info) return;
+        if (!which) delete this.picks.span;
+        else {
+            const sp = { in: 0, out: this.info.frames - 1, ...(this.picks.span || {}) };
+            sp[which] = this.frame;
+            if (sp.in > sp.out) [sp.in, sp.out] = [sp.out, sp.in];
+            this.picks.span = sp;
+        }
+        this.writePicks(); this.render();
+    }
+
+    /** Scrub markers: span range, cut/add keyframes (orange), failed/warning frames (red). */
+    updateMarkers() {
+        if (!this.markers || !this.info) return;
+        const total = Math.max(1, this.info.frames - 1), kids = [];
+        const sp = this.picks.span;
+        if (sp) {
+            const d = el("i", "sm-span");
+            d.style.left = `${(sp.in / total) * 100}%`;
+            d.style.width = `${Math.max(0.5, ((sp.out - sp.in) / total) * 100)}%`;
+            d.title = `Render span: frames ${this.num(sp.in)}-${this.num(sp.out)}`;
+            kids.push(d);
+        }
+        for (const c of [...(this.picks.cuts || []), ...(this.picks.adds || [])]) {
+            const d = el("i", c.warning ? "bad" : null);
+            d.style.left = `${(c.frame / total) * 100}%`;
+            d.title = c.warning ? `frame ${this.num(c.frame)}: ${c.warning}` : `pick on frame ${this.num(c.frame)}`;
+            kids.push(d);
+        }
+        for (const f of this.picks.failedFrames || []) {
+            const d = el("i", "bad"); d.style.left = `${(f / total) * 100}%`;
+            d.title = `failed on frame ${this.num(f)}`; kids.push(d);
+        }
+        this.markers.replaceChildren(...kids);
+    }
+
+    /** Hover preview: highlight the detection under the cursor before clicking it. */
+    hoverAt(e) {
+        const r = this.imageRect(), b = this.canvas.getBoundingClientRect();
+        const kx = b.width / (this.canvas.clientWidth || 1), ky = b.height / (this.canvas.clientHeight || 1);
+        const x = ((e.clientX - b.left) / kx - r.x) / r.w, y = ((e.clientY - b.top) / ky - r.y) / r.h;
+        const subs = this.frameSubjects?.[this.frame] || this.subjects || [];
+        const hit = subs.find((p) => p.overlay
+            ? p.overlay.hit[Math.floor(y * p.overlay.h) * p.overlay.w + Math.floor(x * p.overlay.w)] === 1
+            : Math.abs(x - p.box[0]) < p.box[2] / 2 && Math.abs(y - p.box[1]) < p.box[3] / 2);
+        const id = hit && !this.layerHidden.has(keyOf(hit)) ? hit.id : null;
+        if (id !== this.hoverId) { this.hoverId = id; this.render(); }
     }
 
     /** Space over the plate: play/pause at the node's fps (stops on the last frame, or when leaving the pick
@@ -970,6 +1031,8 @@ class Picker {
                 if (fr === this.frame) subjects = found;
             }
             if (!subjects.length) {
+                this.picks.failedFrames = [...new Set([...(this.picks.failedFrames || []), this.frame])];
+                this.writePicks(); this.updateMarkers();
                 if (!quiet) alert(`${TITLE}: no "${prompt}" found on this frame. Try another word or frame.`);
                 return;
             }
@@ -1219,7 +1282,18 @@ class Picker {
                 this.layerHidden.has(k) ? this.layerHidden.delete(k) : this.layerHidden.add(k);
                 this.render();
             };
-            c.append(eye);
+            const exp = el("button", null, "⤓");
+            exp.title = "Export only this layer (renders it into its own folder)";
+            exp.onclick = (e) => {
+                e.stopPropagation();
+                this.selectSubject(p, subs);
+                const name = this.layerName(p).replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || `layer_${p.id + 1}`;
+                if (this.w.filename_prefix) this.w.filename_prefix.value = `alphaprime/${name}`;
+                this.queue(false);
+            };
+            c.append(eye, exp);
+            c.onmouseenter = () => { this.hoverId = p.id; this.render(); };
+            c.onmouseleave = () => { this.hoverId = null; this.render(); };
             c.onclick = () => this.selectSubject(p, subs);
             c.ondblclick = (e) => {
                 e.stopPropagation();
@@ -1286,6 +1360,7 @@ class Picker {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, c.clientWidth, c.clientHeight);
         this.updateStatus();
+        this.updateMarkers();
         if (this.tab === "result") { this.updateLayers(null); return this.renderResult(g); }
         const r = this.imageRect();
         if (this.img) g.drawImage(this.img, r.x, r.y, r.w, r.h);
@@ -1310,7 +1385,7 @@ class Picker {
         if (subs) {
             for (const p of subs) {
                 if (this.layerHidden.has(keyOf(p))) continue;
-                const isT = p.id === tid;
+                const isT = p.id === tid, isH = p.id === this.hoverId;
                 const color = isT ? TARGET : COLORS[p.id % COLORS.length];
                 if (p.overlay) {
                     if (isT) {
@@ -1326,7 +1401,7 @@ class Picker {
                         tg.drawImage(p.overlay.canvas, 0, 0, r.w, r.h);
                         g.globalAlpha = 0.5; g.drawImage(tmp, r.x, r.y); g.globalAlpha = 1;
                     } else {
-                        g.globalAlpha = 0.35;
+                        g.globalAlpha = isH ? 0.65 : 0.35;
                         g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
                         g.globalAlpha = 1;
                     }
@@ -1334,8 +1409,8 @@ class Picker {
                 const [cx, cy, w, h] = p.box;
                 const bx = r.x + (cx - w / 2) * r.w, by = r.y + (cy - h / 2) * r.h;
                 g.strokeStyle = color;
-                g.lineWidth = isT ? 2.5 : 1;
-                g.setLineDash(isT ? [] : [4, 4]);
+                g.lineWidth = isT || isH ? 2.5 : 1;
+                g.setLineDash(isT || isH ? [] : [4, 4]);
                 g.strokeRect(bx, by, w * r.w, h * r.h);
                 g.setLineDash([]);
                 const tag = this.layerName(p);
