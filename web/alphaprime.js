@@ -779,10 +779,9 @@ class Picker {
             const data = await res.json().catch(() => ({}));
             if (data.cancelled) return;
             if (res.ok && data.path) return this.setPlatePath(data.path);
-            if (res.status !== 501 && res.status !== 404) throw new Error(data.error || `browse failed (${res.status})`);
-        } catch (e) {
-            if (!/failed to fetch|network/i.test(e.message)) { alert("Browse failed: " + e.message); return; }
-        }
+            // Any non-OK (404/405 route missing before restart, 501 no dialog) falls through
+            // to the upload multi-select below instead of dead-ending on an alert.
+        } catch { /* network error: same fallback */ }
         const input = el("input"); input.type = "file"; input.multiple = true;
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
         input.onchange = async () => {
