@@ -1015,7 +1015,7 @@ class Final(io.ComfyNode):
         info = {"mode": mode, "frames": n, "first_frame": first_frame, "out_dir": out_dir, "format": format,
                 "ltx_cover": float(np.mean(cover) * 100), **{k: float(v) for k, v in score.items()}}
         if native is not None:
-            info.update(native=f"{native.shape[2]}x{native.shape[1]}", native_edges=tiles is not None,
+            info.update(native=f"{native.shape[2]}x{native.shape[1]}", native_edges=tiles is not None and len(tiles) > 0,  # empty tiles (no edge found) = scaled up only
                         tiles=int(tile_count))
         # previews stay proxy-sized (they are <= 960 px wide anyway)
         ui_out = {"pro_alpha": [info], "previews": _previews(p, alpha, max(1, n // 48))}

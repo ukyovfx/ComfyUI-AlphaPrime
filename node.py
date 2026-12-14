@@ -366,6 +366,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
             p = json.loads(picks or "{}")
         except ValueError:
             return "picks is not valid JSON"
+        if not isinstance(p, dict):
+            return "picks is not valid JSON (expected an object)"
         if not p.get("target") and not everyone:
             return "No subject picked: click the subject in the node (anything in the plate, or a detection after Detect)."
         return True
@@ -401,6 +403,9 @@ class AlphaPrimeGenerator(io.ComfyNode):
             print("[AlphaPrime] warning: the plate changed since the subject was picked; picks may be off")
         everyone = bool(skip_sam3)
         pick = int(p["target"]["frame"]) if not everyone else int(p.get("frame", 0))
+        if n_video and not 0 <= pick < n_video:  # a stale pick (shorter clip, new plate) would give count <= 0 below
+            raise ValueError(f"AlphaPrime: the pick frame {pick + 1} is outside the plate ({n_video} frames). "
+                             "Click Load plate, then pick the subject again.")
         start = 0 if render == RENDER[0] and (track_backward or everyone) else pick
         count = n_video - start
         span = p.get("span") or {}
@@ -547,7 +552,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         alat = g.node("LTXVEmptyLatentAudio", frames_number=L, frame_rate=int(round(fps)), batch_size=1, audio_vae=avae.out(0))
         noise = g.node("RandomNoise", noise_seed=seed)
         sampler = g.node("KSamplerSelect", sampler_name="euler_ancestral")
-        steps = 8 if str(ltx_steps).startswith("8") else 6
+        steps = 6 if draft else 8 if str(ltx_steps).startswith("8") else 6  # Draft is the 6-step tier by definition
         sigmas = g.node("ManualSigmas", sigmas=SIGMAS_BY_STEPS[steps])
         plan = json.dumps({"n": count, "h": H, "w": W, "chunk": L, "starts": starts})
 

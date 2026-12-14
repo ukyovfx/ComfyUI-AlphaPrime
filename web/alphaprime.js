@@ -430,7 +430,7 @@ class Picker {
             this.emptyCard.classList.remove("drag");
             const f = e.dataTransfer?.files?.[0];
             const path = f?.path || e.dataTransfer?.getData("text/plain");
-            if (path && this.w.plate_path) { this.w.plate_path.value = path; this.loadPlate(); }
+            if (path && this.w.plate_path) this.setPlatePath(String(path).trim());
             else alert("AlphaPrime: could not get the file path from the drop. Use Browse file…");
         });
         this.promptBox = el("input", "sm-input");
@@ -553,14 +553,28 @@ class Picker {
         if (!this.presetSel) return;
         if (this.everyone()) { this.presetSel.value = "everyone"; return; }
         const q = String(this.w.quality?.value ?? "");
-        this.presetSel.value = q.startsWith("Best") ? "best" : "fast";
+        // Draft is set in Advanced only: show it as such instead of a wrong "Preset: Fast" (it is not a list entry).
+        let extra = [...this.presetSel.options].find((o) => o.dataset.extra);
+        if (q.startsWith("Draft")) {
+            if (!extra) { extra = el("option", null, "Preset: Draft (Advanced)"); extra.value = "draft"; extra.dataset.extra = "1"; this.presetSel.append(extra); }
+            this.presetSel.value = "draft";
+        } else {
+            extra?.remove();
+            this.presetSel.value = q.startsWith("Best") ? "best" : "fast";
+        }
+    }
+
+    /** The plate path that is actually read: the plate field, unless 'images' is connected (then it is ignored). */
+    plateSrc() {
+        const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
+        return linked ? "" : String(this.w.plate_path?.value || "").trim();
     }
 
     /** File chip: which plate the node is set up to read, and whether it is loaded. */
     updateFileChip() {
         const c = this.fileChip;
         if (!c) return;
-        const path = String(this.w.plate_path?.value || "").trim();
+        const path = this.plateSrc();  // "" when 'images' is connected: it wins over the plate field (as in node.py)
         const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
         let state = "warn", text, title = path;
@@ -628,22 +642,22 @@ class Picker {
         const { output } = await app.graphToPrompt();
         const me = output[String(this.node.id)];
         if (!me) throw new Error(`The ${TITLE} node is muted or bypassed.`);
-        let images = me.inputs.images;
-        if (!Array.isArray(images)) {
-            const pp = this.w.plate_path?.value;
-            if (!pp) throw new Error("Set 'plate file / sequence' or connect the images input.");
-            return { prompt: { pi: { class_type: "AlphaPrime_PlateInput", inputs: { path: pp, first: this.w.plate_first?.value || 0, last: this.w.plate_last?.value || 0 } } },
-                     images: ["pi", 0], firstFrame: me.inputs.first_frame ?? 1 };
-        }
+        const images = me.inputs.images;
+        const ff = me.inputs.first_frame;  // a number, or a link when first_frame is wired from another node
         const prompt = {};
         const visit = (id) => {
             if (prompt[id] || !output[id]) return;
             prompt[id] = output[id];
             for (const v of Object.values(output[id].inputs || {})) if (Array.isArray(v) && typeof v[0] === "string") visit(v[0]);
         };
+        if (Array.isArray(ff)) visit(ff[0]);  // also in the plate-path case: a link without its nodes is an invalid prompt
+        if (!Array.isArray(images)) {
+            const pp = this.w.plate_path?.value;
+            if (!pp) throw new Error("Set 'plate file / sequence' or connect the images input.");
+            prompt.pi = { class_type: "AlphaPrime_PlateInput", inputs: { path: pp, first: this.w.plate_first?.value || 0, last: this.w.plate_last?.value || 0 } };
+            return { prompt, images: ["pi", 0], firstFrame: ff ?? 1 };
+        }
         visit(images[0]);
-        const ff = me.inputs.first_frame;
-        if (Array.isArray(ff)) visit(ff[0]);
         return { prompt, images, firstFrame: ff ?? 1 };
     }
 
@@ -654,6 +668,26 @@ class Picker {
         return runHelper({ ...up.prompt, ...build(up.images, up.firstFrame) }, reportId, key, onWait);
     }
 
+    /** A new plate file (Browse / drop): set the path AND reset the range widgets that belong to the previous plate.
+     *  First frame of a sequence -> #### pattern + detected range. seqinfo reports first = last = 0 for anything that
+     *  is not a sequence frame (a video): then the range stays 0/0 (load everything) and digits in a video's name
+     *  must NOT become plate_first (it is a 1-based position for videos). */
+    async setPlatePath(path) {
+        const set = (name, v) => { if (this.w[name]) this.w[name].value = v; };
+        let first = 0, last = 0, p = path;
+        try {
+            const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(path)}`)).json();
+            p = info.path;
+            if (info.first || info.last) {
+                const sel = parseInt((path.match(/(\d+)\.[^.]+$/) || [])[1], 10);
+                first = Number.isFinite(sel) ? sel : info.first;
+                last = info.last;
+            }
+        } catch { /* route missing (restart ComfyUI): use the path as given, whole file */ }
+        set("plate_path", p); set("plate_first", first); set("plate_last", last); set("first_frame", first || 1);
+        return this.loadPlate();
+    }
+
     browsePlate() {
         // Native OS file dialog (Explorer/Finder) via a file input; the file is uploaded to the
         // ComfyUI input folder and plate_path points at the uploaded copy.
@@ -661,27 +695,15 @@ class Picker {
         input.accept = "video/*,image/*,.exr,.tif,.tiff,.mov,.mp4,.mkv";
         input.onchange = async () => {
             const f = input.files?.[0]; if (!f) return;
-            if (f.path && this.w.plate_path) {
-                // First frame of a sequence -> #### pattern + detected range. seqinfo reports first = last = 0 for
-                // anything that is not a sequence frame (a video): then the range stays 0/0 (load everything) and
-                // digits in a video's name must NOT become plate_first (it is a 1-based position for videos).
-                try {
-                    const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(f.path)}`)).json();
-                    this.w.plate_path.value = info.path;
-                    const isSeq = !!(info.first || info.last);
-                    const sel = isSeq ? parseInt((f.path.match(/(\d+)\.[^.]+$/) || [])[1], 10) : NaN;
-                    const first = Number.isFinite(sel) ? sel : info.first;
-                    if (this.w.plate_first) this.w.plate_first.value = isSeq ? first : 0;
-                    if (this.w.plate_last) this.w.plate_last.value = isSeq ? info.last : 0;
-                    if (this.w.first_frame) this.w.first_frame.value = (isSeq ? first : 0) || 1;
-                } catch { this.w.plate_path.value = f.path; }
-                return this.loadPlate();
-            }
+            if (f.path && this.w.plate_path) return this.setPlatePath(f.path);
             if (/\.(png|jpe?g|exr|tiff?|webp)$/i.test(f.name) && /\d+\.[^.]+$/.test(f.name) && !confirm("This looks like one frame of a sequence.\nBrowse uploads a single file only.\nFor a sequence, cancel and type the #### pattern in the plate field.\n\nContinue with 1 frame?")) return;
             const fd = new FormData(); fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
-                if (this.w.plate_path) this.w.plate_path.value = data.path;
+                if (this.w.plate_path) {
+                    this.w.plate_path.value = data.path;
+                    for (const [n, v] of [["plate_first", 0], ["plate_last", 0], ["first_frame", 1]]) if (this.w[n]) this.w[n].value = v;
+                }
                 this.loadPlate();
             } catch (e) { alert("Upload failed (restart ComfyUI?): " + e.message); }
         };
@@ -697,7 +719,7 @@ class Picker {
             }), "pp", "alphaprime_plate");
             const changed = this.picks.view && this.picks.view.fingerprint !== info.fingerprint;
             this.info = info;
-            this.loadedSrc = String(this.w.plate_path?.value || "").trim();
+            this.loadedSrc = this.plateSrc();
             this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
             this.picks.view = info;
             if (changed && this.picks.target) {
@@ -778,11 +800,14 @@ class Picker {
                 kids.push(elc);
             });
         if (this.info?.frames) {  // rough render estimate from measured 5080 runs
-            const q = String(this.w.quality?.value || "");
+            // node.py: matte-everyone runs Fast; overlap (v13) replaces the quality setting (3 LTX passes, so at least Best)
+            const q = this.everyone() ? "Fast" : this.w.overlap_mode?.value ? "Best" : String(this.w.quality?.value || "");
             const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
-            const mins = Math.max(1, Math.round(this.info.frames * per / 60));
+            const sp = this.picks.span;  // full Render covers only the In/Out span
+            const frames = sp ? Math.max(1, Math.abs(sp.out - sp.in) + 1) : this.info.frames;
+            const mins = Math.max(1, Math.round(frames * per / 60));
             const c = chip(BRAND.muted, `~${mins} min est.`);
-            c.title = `Rough estimate for ${this.info.frames} frames, measured on one GPU; subject size and `
+            c.title = `Rough estimate for ${frames} frames, measured on one GPU; subject size and `
                     + `resolution change it.`;
             kids.push(c);
         }
@@ -861,6 +886,9 @@ class Picker {
 
     // ------------------------------------------------------------ data
     async restore() {
+        // The Find box is built before the workflow's values are loaded: a reopened workflow must show (and Find
+        // with) the saved prompt, not the empty box that falls back to "person".
+        if (this.promptBox) this.promptBox.value = this.picks.prompt || this.picks.detect?.prompt || "";
         this.info = this.picks.view || null;
         this.syncQuality();  // reopened workflow: grey native_edges for the saved plate size
         if (!this.info) return this.render();
@@ -957,12 +985,25 @@ class Picker {
         this.markers.replaceChildren(...kids);
     }
 
+    /** The detections drawn on this frame, and the frame they were detected on (`at`): this frame's own set, else
+     *  the nearest stored one (boxes and ids only mean something on their own frame). {subs: null} when hidden. */
+    shownSubjects() {
+        if (this.maskHidden) return { subs: null, at: this.frame };
+        const d = this.picks.detect;
+        const own = this.frameSubjects?.[this.frame] || (d && d.frame === this.frame ? this.subjects : null);
+        if (own) return { subs: own, at: this.frame };
+        const keys = Object.keys(this.frameSubjects || {}).map(Number).filter((f) => this.frameSubjects[f]?.length);
+        if (!keys.length) return { subs: null, at: this.frame };
+        const at = keys.sort((a, b) => Math.abs(a - this.frame) - Math.abs(b - this.frame))[0];
+        return { subs: this.frameSubjects[at], at };
+    }
+
     /** Hover preview: highlight the detection under the cursor before clicking it. */
     hoverAt(e) {
         const r = this.imageRect(), b = this.canvas.getBoundingClientRect();
         const kx = b.width / (this.canvas.clientWidth || 1), ky = b.height / (this.canvas.clientHeight || 1);
         const x = ((e.clientX - b.left) / kx - r.x) / r.w, y = ((e.clientY - b.top) / ky - r.y) / r.h;
-        const subs = this.frameSubjects?.[this.frame] || this.subjects || [];
+        const subs = this.shownSubjects().subs || [];  // the same set render() draws (hidden masks: nothing to hover)
         const hit = subs.find((p) => p.overlay
             ? p.overlay.hit[Math.floor(y * p.overlay.h) * p.overlay.w + Math.floor(x * p.overlay.w)] === 1
             : Math.abs(x - p.box[0]) < p.box[2] / 2 && Math.abs(y - p.box[1]) < p.box[3] / 2);
@@ -1254,15 +1295,17 @@ class Picker {
      *  Not only the ones near the target: subjects move (a dog that starts far away can run alongside the
      *  target later, and then LTX would keep it as attached). Each exclusion costs a SAM3 track, so keep
      *  the nearest MAX_OTHERS. */
-    selectSubject(t, subs) {
+    selectSubject(t, subs, frame = this.frame) {
+        // frame: where `subs` were detected. A chip shown from the nearest stored set must prompt SAM3 on THAT frame
+        // (its boxes are only valid there); the scrubber may be elsewhere.
         this.stepOverride = null;
-        this.picks.target = { id: t.id, frame: this.frame, box: t.box };
+        this.picks.target = { id: t.id, frame, box: t.box };
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
         const [tx, ty] = t.box;
         const dist = (p) => Math.hypot(p.box[0] - tx, p.box[1] - ty);
         this.picks.others = subs.filter((p) => p.id !== t.id).sort((a, b) => dist(a) - dist(b)).slice(0, MAX_OTHERS)
-            .map((p) => ({ id: p.id, frame: this.frame, box: p.box }));
+            .map((p) => ({ id: p.id, frame, box: p.box }));
         this.writePicks();
         this.render();
     }
@@ -1273,11 +1316,11 @@ class Picker {
         return this.picks.layerNames?.[keyOf(p)] || (p.label ? `${p.id + 1} ${p.label}` : `#${p.id + 1}`);
     }
 
-    updateLayers(subs, tid) {
+    updateLayers(subs, tid, at = this.frame) {
         const box = this.layers;
         if (!box) return;
         if (!subs || !subs.length) { box.hidden = true; box.replaceChildren(); this._layersKey = ""; return; }
-        const key = `${this.frame}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}|${subs.map((p) => this.layerName(p)).join(",")}`;
+        const key = `${this.frame}@${at}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}|${subs.map((p) => this.layerName(p)).join(",")}`;
         if (key === this._layersKey) return;
         this._layersKey = key;
         box.hidden = false;
@@ -1301,7 +1344,7 @@ class Picker {
             exp.title = "Export only this layer (renders it into its own folder)";
             exp.onclick = (e) => {
                 e.stopPropagation();
-                this.selectSubject(p, subs);
+                this.selectSubject(p, subs, at);
                 const name = this.layerName(p).replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || `layer_${p.id + 1}`;
                 if (this.w.filename_prefix) this.w.filename_prefix.value = `alphaprime/${name}`;
                 this.queue(false);
@@ -1309,7 +1352,7 @@ class Picker {
             c.append(eye, exp);
             c.onmouseenter = () => { this.hoverId = p.id; this.render(); };
             c.onmouseleave = () => { this.hoverId = null; this.render(); };
-            c.onclick = () => this.selectSubject(p, subs);
+            c.onclick = () => this.selectSubject(p, subs, at);
             c.ondblclick = (e) => {
                 e.stopPropagation();
                 const name = prompt("Layer name", this.layerName(p));
@@ -1383,13 +1426,7 @@ class Picker {
         const d = this.picks.detect;
         // This frame's detections (Shift+Find stores one set per frame), not only the pick frame's: scrubbing
         // must not blank the boxes and masks.
-        let subs = this.maskHidden ? null : (this.frameSubjects?.[this.frame]
-            || (d && d.frame === this.frame ? this.subjects : null));
-        if (!subs && !this.maskHidden && this.frameSubjects) {
-            // Keep detections visible on frames that were never Find targets: show the nearest stored set.
-            const keys = Object.keys(this.frameSubjects).map(Number).filter((f) => this.frameSubjects[f]?.length);
-            if (keys.length) subs = this.frameSubjects[keys.sort((a, b) => Math.abs(a - this.frame) - Math.abs(b - this.frame))[0]];
-        }
+        const { subs, at: subsAt } = this.shownSubjects();
         let tid = this.picks.target?.box ? this.picks.target.id : null;
         if (subs && this.picks.target?.box && this.frame !== this.picks.target.frame) {
             // Off the pick frame ids mean nothing: the subject nearest the target's box is the target.
@@ -1437,7 +1474,7 @@ class Picker {
                 g.fillText(tag, bx + 8, by + 12);
             }
         }
-        this.updateLayers(subs, tid);
+        this.updateLayers(subs, tid, subsAt);
         const pt = this.picks.target;
         if (pt && !pt.box && pt.frame === this.frame) {
             const ov = this.parts[pt.token];
@@ -1625,7 +1662,7 @@ app.registerExtension({
         const connections = nodeType.prototype.onConnectionsChange;
         nodeType.prototype.onConnectionsChange = function () {
             const r = connections?.apply(this, arguments);
-            this.smPicker?.syncUI();  // the empty viewer says "connect a video" until 'images' is linked
+            this.smPicker?.updateStatus();  // the empty viewer says "connect a video" until 'images' is linked; the file chip too
             return r;
         };
         const configured = nodeType.prototype.onConfigure;
@@ -1656,11 +1693,26 @@ app.registerExtension({
                     ov.value = "stride" in named ? Math.max(0, chunk - named.stride) : 9;
                 }
             }
+            // Preview / Render set this hidden widget only while queueing: a workflow saved at that moment must not
+            // reopen as "preview chunk" with nothing to say so.
+            const rw = this.widgets?.find((w) => w.name === "render");
+            if (rw) rw.value = "full shot";
             if (this.smPicker) {
                 this.smPicker.picks = this.smPicker.readPicks();
                 this.smPicker.restore();
             }
             return r;
+        };
+        // The by-name restore above only works if names are saved: write them next to the positional widgets_values.
+        const serialize = nodeType.prototype.onSerialize;
+        nodeType.prototype.onSerialize = function (o) {
+            serialize?.apply(this, arguments);
+            const named = {};
+            for (const w of this.widgets || []) {
+                if (w.name === "pro_alpha_ui" || w.name === "render" || w.serialize === false || w.options?.serialize === false) continue;
+                named[w.name] = w.value;
+            }
+            o.widgets_values_named = named;
         };
         // Graph zoom changes the on-screen size without resizing the widget: re-fit the plate when it changes.
         const drawFg = nodeType.prototype.onDrawForeground;
