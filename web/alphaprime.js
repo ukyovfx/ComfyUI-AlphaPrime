@@ -542,7 +542,7 @@ class Picker {
     syncPreset() {
         if (!this.presetSel) return;
         const q = String(this.w.quality?.value ?? "");
-        this.presetSel.value = this.everyone() ? "everyone" : q.startsWith("Best") ? "best" : "fast";
+        this.presetSel.value = q.startsWith("Best") ? "best" : "fast";
     }
 
     /** File chip: which plate the node is set up to read, and whether it is loaded. */
