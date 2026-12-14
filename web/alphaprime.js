@@ -1444,16 +1444,16 @@ class Picker {
                         // Checkerboard inside the selected mask so the matte area reads instantly.
                         const chk = document.createElement("canvas"); chk.width = chk.height = 16;
                         const cg = chk.getContext("2d");
-                        cg.fillStyle = "#f5f5f5"; cg.fillRect(0, 0, 16, 16);
-                        cg.fillStyle = "#8a8a8a"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
+                        cg.fillStyle = "rgba(245,245,245,0.5)"; cg.fillRect(0, 0, 16, 16);
+                        cg.fillStyle = "rgba(138,138,138,0.5)"; cg.fillRect(0, 0, 8, 8); cg.fillRect(8, 8, 8, 8);
                         const tmp = document.createElement("canvas"); tmp.width = r.w; tmp.height = r.h;
                         const tg = tmp.getContext("2d");
                         tg.fillStyle = tg.createPattern(chk, "repeat"); tg.fillRect(0, 0, r.w, r.h);
                         tg.globalCompositeOperation = "destination-in";
                         tg.drawImage(p.overlay.canvas, 0, 0, r.w, r.h);
-                        g.globalAlpha = 0.5; g.drawImage(tmp, r.x, r.y); g.globalAlpha = 1;
+                        g.drawImage(tmp, r.x, r.y);  // pattern colours already carry 50% alpha
                     } else {
-                        g.globalAlpha = isH ? 0.65 : 0.35;
+                        g.globalAlpha = isH ? 0.35 : 0.18;
                         g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
                         g.globalAlpha = 1;
                     }
