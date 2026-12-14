@@ -449,7 +449,7 @@ class Picker {
 
         this.clearBtn = btn("quiet", "clear", "Clear picks");
         this.clearBtn.onclick = () => {
-            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt };
+            this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, layerNames: this.picks.layerNames };
             this.writePicks(); this.render();
         };
         this.newBtn = btn("quiet", "next", "New subject");
@@ -779,7 +779,7 @@ class Picker {
                      `subject renders into ${next}.`)) return;
         w.value = next;
         this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt,
-                       view: this.picks.view };
+                       view: this.picks.view, layerNames: this.picks.layerNames };
         this.parts = {};
         this.result = null;
         this.pending = null;
@@ -1011,7 +1011,7 @@ class Picker {
             }
             others.push(o);
         }
-        return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale };
+        return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1189,11 +1189,15 @@ class Picker {
 
     /** Roto layer list: one chip per detection on this frame -- its name, click = matte that subject, the
      *  eye hides its mask/box without touching the pick. */
+    layerName(p) {
+        return this.picks.layerNames?.[keyOf(p)] || (p.label ? `${p.id + 1} ${p.label}` : `#${p.id + 1}`);
+    }
+
     updateLayers(subs, tid) {
         const box = this.layers;
         if (!box) return;
         if (!subs || !subs.length) { box.hidden = true; box.replaceChildren(); this._layersKey = ""; return; }
-        const key = `${this.frame}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}`;
+        const key = `${this.frame}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}|${subs.map((p) => this.layerName(p)).join(",")}`;
         if (key === this._layersKey) return;
         this._layersKey = key;
         box.hidden = false;
@@ -1201,8 +1205,8 @@ class Picker {
             const c = el("span", `sm-layer${p.id === tid ? " on" : ""}`);
             const dot = el("span", "sm-dot");
             dot.style.background = p.id === tid ? TARGET : COLORS[p.id % COLORS.length];
-            c.append(dot, el("span", null, p.label ? `${p.id + 1} ${p.label}` : `#${p.id + 1}`));
-            c.title = "Click: matte this subject (the others become excluded)";
+            c.append(dot, el("span", null, this.layerName(p)));
+            c.title = "Click: matte this subject / Double-click: rename layer";
             const k = keyOf(p);
             const off = this.layerHidden.has(k);
             const eye = el("button");
@@ -1215,6 +1219,14 @@ class Picker {
             };
             c.append(eye);
             c.onclick = () => this.selectSubject(p, subs);
+            c.ondblclick = (e) => {
+                e.stopPropagation();
+                const name = prompt("Layer name", this.layerName(p));
+                if (name == null) return;
+                this.picks.layerNames = { ...(this.picks.layerNames || {}), [keyOf(p)]: name.trim() };
+                if (!name.trim()) delete this.picks.layerNames[keyOf(p)];
+                this.writePicks(); this.render();
+            };
             return c;
         }));
     }
@@ -1324,7 +1336,7 @@ class Picker {
                 g.setLineDash(isT ? [] : [4, 4]);
                 g.strokeRect(bx, by, w * r.w, h * r.h);
                 g.setLineDash([]);
-                const tag = p.label ? `${p.id + 1} ${p.label}` : String(p.id + 1);
+                const tag = this.layerName(p);
                 g.font = `600 12px ${SANS}`; g.textAlign = "left"; g.textBaseline = "middle";
                 const tw = g.measureText(tag).width + 12;
                 g.fillStyle = color;

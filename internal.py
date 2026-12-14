@@ -196,9 +196,15 @@ def _seq_frames(path, first, last):
         files = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
     if not files:
         raise ValueError(f"AlphaPrime: no plate frames found for {path} (range {first or 'start'}-{last or 'end'})")
-    arr = np.empty((len(files),) + V.read_image(files[0][1]).shape, np.uint8)
-    for i, f in enumerate(files):
-        arr[i] = V.read_image(f[1])
+    first_img = V.read_image(files[0][1])  # read once: it sizes the array and is frame 0
+    arr = np.empty((len(files),) + first_img.shape, np.uint8)
+    arr[0] = first_img
+    for i, f in enumerate(files[1:], start=1):
+        img = V.read_image(f[1])
+        if img.shape != first_img.shape:
+            raise ValueError(f"AlphaPrime: plate frame size changed at {os.path.basename(f[1])} "
+                             f"({img.shape[1]}x{img.shape[0]} vs {first_img.shape[1]}x{first_img.shape[0]})")
+        arr[i] = img
     return arr
 
 
