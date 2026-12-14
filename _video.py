@@ -93,7 +93,9 @@ def proxy_mp4(images, fps, key):
         stream.width, stream.height, stream.pix_fmt = w + pw, h + ph, "yuv420p"
         stream.options = {"crf": "12"}
         for i in range(n):
-            f = (images[i].float().clamp(0, 1).cpu().numpy() * 255 + 0.5).astype(np.uint8)
+            fr = images[i]  # PlateInput hands us uint8: no float copy of the whole plate here
+            f = (fr.cpu().numpy() if fr.dtype == torch.uint8
+                 else (fr.float().clamp(0, 1).cpu().numpy() * 255 + 0.5).astype(np.uint8))
             if ph or pw:
                 f = np.pad(f, ((0, ph), (0, pw), (0, 0)), mode="edge")
             container.mux(stream.encode(av.VideoFrame.from_ndarray(np.ascontiguousarray(f), format="rgb24")))

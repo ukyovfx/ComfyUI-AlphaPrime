@@ -333,8 +333,11 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "The preview starts at the scrubber frame. Quality and overlap mode do not apply.")),
                 io.String.Input("plate_path", default="", display_name="plate file / sequence",
                                 tooltip="Integrated Read: video file, sequence folder, or plate.####.exr pattern. Leave empty to use the images input."),
-                io.Int.Input("plate_first", default=0, min=0, display_name="plate first frame (0=auto)"),
-                io.Int.Input("plate_last", default=0, min=0, display_name="plate last frame (0=auto)"),
+                io.Int.Input("plate_first", default=0, min=0, display_name="plate first frame (0=auto)",
+                             tooltip="First frame to load. Image sequence: the frame NUMBER (1001 for VFX plates). "
+                                     "Video: the 1-based frame position. 0 = auto (load everything)."),
+                io.Int.Input("plate_last", default=0, min=0, display_name="plate last frame (0=auto)",
+                             tooltip="Last frame to load, numbered like plate first frame. 0 = auto (to the end)."),
                 io.Combo.Input("proxy_scale", options=PROXY_SCALE, default=PROXY_SCALE[0], optional=True,
                                display_name="proxy size", tooltip=(
                     "Plates bigger than 1920x1088 run on a proxy. auto: shrink the proxy when the picked "
@@ -390,11 +393,11 @@ class AlphaPrimeGenerator(io.ComfyNode):
         if src is None:
             if not (plate_path or "").strip():
                 raise ValueError("AlphaPrime: set 'plate file / sequence' or connect the images input")
-            from .internal import PlateInput as _PI
-            images = _PI.execute(plate_path, plate_first, plate_last).args[0]
-            n_video, H, W = images.shape[:3]
-            src = None  # replaced by PlateInput sub-node below
-        if p.get("plate") and p["plate"] != plate_fingerprint(images):
+            # Probe the shape only: the decode happens once, in the graph (PlateInput sub-node), instead of a
+            # full inline decode here PLUS the sub-node's (the old double execution).
+            from .internal import plate_probe
+            n_video, H, W = plate_probe(plate_path, plate_first, plate_last)
+        if images is not None and p.get("plate") and p["plate"] != plate_fingerprint(images):
             print("[AlphaPrime] warning: the plate changed since the subject was picked; picks may be off")
         everyone = bool(skip_sam3)
         pick = int(p["target"]["frame"]) if not everyone else int(p.get("frame", 0))

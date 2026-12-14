@@ -98,6 +98,13 @@ const css = `
 .sm-seg button:hover{color:${BRAND.text}}
 .sm-seg button.on{background:${BRAND.purple};color:${BRAND.navy}}
 .sm-qc{display:flex;gap:6px;flex-wrap:wrap}
+.sm-layers{display:flex;gap:6px;flex-wrap:wrap}
+.sm-layer{display:inline-flex;align-items:center;gap:7px;height:26px;box-sizing:border-box;padding:0 5px 0 10px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:600 11.5px/1 ${SANS};color:${BRAND.text};cursor:pointer;white-space:nowrap}
+.sm-layer:hover{border-color:${BRAND.amber}}
+.sm-layer.on{border-color:${BRAND.amber};background:${BRAND.navy3}}
+.sm-layer button{border:0;background:none;padding:0;width:18px;height:18px;display:grid;place-items:center;color:${BRAND.muted};cursor:pointer}
+.sm-layer button:hover{color:${BRAND.text}}
+.sm-layer svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .sm-badge{--c:${BRAND.muted};border:1px solid var(--c);color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:999px;padding:1px 9px;font:600 10.5px/1.6 ${MONO}}
 .sm-g{--c:${BRAND.good}}.sm-a{--c:${BRAND.amber}}.sm-r{--c:${BRAND.bad}}
 .sm-about{flex:0 0 auto;position:relative;background:linear-gradient(180deg,${BRAND.navy3},${BRAND.navy2});border:1px solid ${BRAND.line};border-radius:10px;color:${BRAND.muted};overflow:hidden}
@@ -147,6 +154,8 @@ const ICON = {
     reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     next: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M19 8v6M16 11h6"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    eyeOff: '<path d="M2.5 12S6 5.5 12 5.5c1.7 0 3.2.5 4.5 1.3M21.5 12S18 18.5 12 18.5c-1.7 0-3.2-.5-4.5-1.3M4 4l16 16"/>',
 };
 
 /** filename_prefix for the next subject: shot -> shot_2 -> shot_3 (its own folder, the last subject's files stay). */
@@ -300,6 +309,18 @@ function coverage(a, b) {
     return area ? inter / area : 0;
 }
 
+/** IoU of two normalized boxes [cx, cy, w, h]. */
+function boxIou(a, b) {
+    const [ax, ay, aw, ah] = a, [bx, by, bw, bh] = b;
+    const x0 = Math.max(ax - aw / 2, bx - bw / 2), x1 = Math.min(ax + aw / 2, bx + bw / 2);
+    const y0 = Math.max(ay - ah / 2, by - bh / 2), y1 = Math.min(ay + ah / 2, by + bh / 2);
+    const inter = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+    return inter / (aw * ah + bw * bh - inter || 1);
+}
+
+/** Stable key of a detection across re-Finds: its temp mask filename (unique per detect run). */
+const keyOf = (p) => p?.mask?.filename || `d${p?.id}`;
+
 /** Collapsible "About" section at the bottom of the node: what it does, who made it, the license. */
 function aboutPanel() {
     const a = el("a", "sm-btn", "AlphaPrime on GitHub");
@@ -322,6 +343,8 @@ class Picker {
         this.tab = "pick";
         this.wipe = 0.5;
         this.picks = this.readPicks();
+        this.layerHidden = new Set();  // detections hidden from the layer list (keyed by temp mask filename)
+        this.maskHidden = false;
         this.build();
         this.restore();
         // a run that fails or is cancelled during edge colour must not stay on "still working"
@@ -451,6 +474,7 @@ class Picker {
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
         new ResizeObserver(() => this.render()).observe(view);
 
+        this.layers = el("div", "sm-layers");  // roto layer list: one chip per detection on this frame
         this.scrub = el("div", "sm-scrub");
         this.slider = el("input");
         this.slider.type = "range"; this.slider.min = 0; this.slider.value = 0;
@@ -461,6 +485,7 @@ class Picker {
 
         this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
+        this.qc.hidden = true;  // QC badges live behind the Advanced toggle: the default view stays quiet
         const preset = el("div", "sm-preset");
         const chip = el("span", "sm-file warn"); this.fileChip = chip;
         const sel = el("select", "sm-select"); this.presetSel = sel;
@@ -475,7 +500,7 @@ class Picker {
             this.syncQuality();
         };
         preset.append(chip, el("span", "sm-sp"), sel);
-        root.append(preset, stepper, view, this.scrub, this.status, this.qc, this.actions, aboutPanel());
+        root.append(preset, stepper, view, this.layers, this.scrub, this.status, this.qc, this.actions, aboutPanel());
 
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
@@ -653,7 +678,7 @@ class Picker {
                 this.picks.stale = true;  // plate changed (crop/resize/new clip) after picking
             } else if (changed) {
                 this.picks = { cuts: [], adds: [], others: [], view: info };
-                this.subjects = []; this.parts = {};
+                this.subjects = []; this.parts = {}; this.frameSubjects = {};
             }
             this.writePicks();
             this.slider.max = info.frames - 1;
@@ -677,6 +702,7 @@ class Picker {
     toggleAdvanced() {
         const show = !!this.w[ADVANCED[0]]?.sm_hidden;
         ADVANCED.forEach((n) => (show ? showWidget : hideWidget)(this.w[n]));
+        this.qc.hidden = !show;  // the QC badges are advanced detail: they show with the advanced widgets
         if (!show) {  // collapse: shrink back instead of leaving a tall empty node
             const min = this.node.computeSize();
             this.node.setSize([this.node.size[0], min[1]]);
@@ -697,7 +723,7 @@ class Picker {
         if (this.info) {  // LTX alpha-gen is tuned for 1920x1088; a 1920x1080 plate is padded to it automatically
             const { width: w, height: h } = this.info;
             const best = w === 1920 && (h === 1080 || h === 1088);
-            const c = chip(best ? ADD : BRAND.amber, best ? `plate ${w}×${h}` : `plate ${w}×${h} (best: 1920×1088)`);
+            const c = chip(best ? ADD : BRAND.amber, `plate ${w}×${h}`);  // the advice lives in the tooltip
             c.title = best ? "Best size for LTX alpha-gen."
                 : "LTX alpha-gen is tuned for 1920x1088 (1080p plates are padded automatically). Other sizes work, "
                   + "but edges can be softer. Resize upstream for best quality; for 4K, matte a 1080p proxy.";
@@ -706,6 +732,13 @@ class Picker {
         if (p.target) kids.unshift(chip(TARGET, p.target.box ? `target #${p.target.id + 1} (frame ${this.num(p.target.frame)})`
             : `target: clicked object (frame ${this.num(p.target.frame)})`));
         if (p.others.length) kids.push(chip(COLORS[0], `excluded ${p.others.length}`));
+        if (this.maskHidden) {  // H over the plate toggles the masks: the state must be visible, not guessed
+            const c = chip(BRAND.muted, "masks hidden (H)");
+            c.title = "Detection masks and boxes are hidden. Click to show them (or press H over the plate).";
+            c.style.cursor = "pointer";
+            c.onclick = () => { this.maskHidden = false; this.render(); };
+            kids.push(c);
+        }
         for (const [kind, color, sym] of [["cuts", CUT, "×"], ["adds", ADD, "+"]])
             p[kind].forEach((c, i) => {
                 const elc = chip(color, `${sym} f${this.num(c.frame)}`);
@@ -722,7 +755,10 @@ class Picker {
             const q = String(this.w.quality?.value || "");
             const per = q.startsWith("Best") ? 10.7 : q.startsWith("Draft") ? 1.8 : 3.1;
             const mins = Math.max(1, Math.round(this.info.frames * per / 60));
-            kids.push(chip(BRAND.muted, `est. ~${mins} min (${this.info.frames} frames)`));
+            const c = chip(BRAND.muted, `~${mins} min est.`);
+            c.title = `Rough estimate for ${this.info.frames} frames, measured on one GPU; subject size and `
+                    + `resolution change it.`;
+            kids.push(c);
         }
         this.status.replaceChildren(...kids);
         this.updateFileChip();
@@ -845,6 +881,21 @@ class Picker {
         this.render();
     }
 
+    /** Space over the plate: play/pause at the node's fps (stops on the last frame, or when leaving the pick
+     *  tab). Seeks one frame at a time and waits for its JPEG, so scrubbing stays smooth with no request flood. */
+    togglePlay() {
+        if (this.playTimer) { clearTimeout(this.playTimer); this.playTimer = null; return; }
+        if (!this.info || this.tab !== "pick" || this.frame >= this.info.frames - 1) return;
+        const fps = Math.max(1, Number(this.w.fps?.value) || 24);
+        const step = async () => {
+            if (!this.playTimer) return;  // stopped while the last seek was loading
+            if (this.tab !== "pick" || this.frame >= this.info.frames - 1) { this.playTimer = null; return; }
+            await this.seek(this.frame + 1);
+            if (this.playTimer) this.playTimer = setTimeout(step, 1000 / fps);
+        };
+        this.playTimer = setTimeout(step, 1000 / fps);
+    }
+
     /** The detect prompt as typed, normalised ("dog,  person" -> "dog, person"); "person" when empty. */
     promptText() {
         const terms = this.promptBox.value.split(",").map((t) => t.trim()).filter(Boolean);
@@ -854,18 +905,26 @@ class Picker {
     /** SAM3 text detections on one frame, one pass per comma-separated term (masks as overlays). Does not touch picks. */
     async detectOn(frame, prompt) {
         const found = [];
+        const thr = Number(this.w.sam3_threshold?.value);  // the Advanced slider steers detection too
         for (const term of prompt.split(",").map((t) => t.trim()).filter(Boolean)) {
             const token = Math.random().toString(36).slice(2, 10);
             const out = await this.helper((images) => ({
                 f: { class_type: "AlphaPrime_Frame", inputs: { images, index: frame } },
                 m: { class_type: "LoadSAM3Model", inputs: { precision: "auto" } },
-                g: { class_type: "SAM3Grounding", inputs: { sam3_model_config: ["m", 0], image: ["f", 0], confidence_threshold: 0.3,
+                g: { class_type: "SAM3Grounding", inputs: { sam3_model_config: ["m", 0], image: ["f", 0],
+                                                           confidence_threshold: thr > 0 ? thr : 0.3,
                                                            text_prompt: term, max_detections: -1 } },
                 r: { class_type: "AlphaPrime_DetectReport", inputs: { masks: ["g", 0], frame, token } },
             }), "r", "alphaprime_detect");
             found.push(...(out.subjects || out.people || []).map((p) => ({ ...p, label: term })));
         }
-        const subjects = found.sort((a, b) => a.box[0] - b.box[0]).map((p, i) => ({ ...p, id: i }));
+        // SAM3 often returns the same subject twice (full body + upper body): keep the bigger one, or a click
+        // can lock onto a part-sized box and the matte looks far smaller than the person.
+        const kept = [];
+        for (const p of found.sort((a, b) => b.area - a.area)) {
+            if (!kept.some((q) => boxIou(p.box, q.box) > 0.5)) kept.push(p);
+        }
+        const subjects = kept.sort((a, b) => a.box[0] - b.box[0]).map((p, i) => ({ ...p, id: i }));
         for (const p of subjects) p.overlay = tintMask(await loadImage(viewUrl(p.mask)), COLORS[p.id % COLORS.length]);
         return subjects;
     }
@@ -888,7 +947,7 @@ class Picker {
             // Multi-frame detect: start / current / end, merged, so people entering later are found too.
             const total = this.info.frames || 1;
             const frames = multi ? [...new Set([0, this.frame, total - 1])] : [this.frame];
-            this.frameSubjects = {};
+            this.frameSubjects = this.frameSubjects || {};  // keep other frames' sets: scrubbing must not blank them
             let subjects = [];
             for (const fr of frames) {
                 const found = await this.detectOn(fr, prompt);
@@ -899,8 +958,9 @@ class Picker {
                 if (!quiet) alert(`${TITLE}: no "${prompt}" found on this frame. Try another word or frame.`);
                 return;
             }
-            // frameSubjects filled above (multi-frame)
-            this.picks = { cuts: this.picks.cuts, adds: this.picks.adds, others: [], view: this.info, prompt,
+            // A re-Find must not wipe the pick: the target and the exclusions carry over, matched to the new
+            // detections by box overlap (ids are renumbered on every Find).
+            this.picks = { ...this.keepPicks(subjects), view: this.info, prompt,
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
             this.subjects = subjects;
             this.writePicks();
@@ -912,6 +972,33 @@ class Picker {
             this.detectBtn.disabled = false;
             this.detectBtn.label.textContent = "Find";
         }
+    }
+
+    /** Old target/others mapped onto the fresh detections (IoU on the boxes; ids are renumbered every Find),
+     *  so a re-Find keeps the pick. Unmatched boxes stay as they are: a box track needs no detection. */
+    keepPicks(subjects) {
+        const old = this.picks;
+        const best = (box) => {
+            let m = null, mi = 0.25;
+            for (const p of subjects) {
+                const v = boxIou(box, p.box);
+                if (v > mi) { m = p; mi = v; }
+            }
+            return m;
+        };
+        const t = old.target;
+        const tm = t?.box && t.frame === this.frame ? best(t.box) : null;
+        const target = tm ? { id: tm.id, frame: this.frame, box: tm.box } : (t || null);
+        const others = [];
+        for (const o of old.others || []) {
+            if (o.box && o.frame === this.frame) {
+                const m = best(o.box);
+                if (m === tm) continue;  // the target itself is never an exclusion
+                if (m) { others.push({ id: m.id, frame: this.frame, box: m.box }); continue; }
+            }
+            others.push(o);
+        }
+        return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1054,7 +1141,9 @@ class Picker {
             d = this.picks.detect;
             if (!d || d.frame !== this.frame) return this.pickPoint(x, y);
         }
-        // Smallest detection whose mask (or box) contains the click: front-most when detections overlap.
+        // The detections under the click: a pixel-accurate mask hit beats the looser box test, then the centre
+        // nearest the click (front-most when two people overlap; dedupe already removed the part-sized
+        // duplicate boxes that used to win by smallest area).
         const hits = this.subjects.filter((p) => {
             if (p.overlay) {
                 const o = p.overlay;
@@ -1062,21 +1151,58 @@ class Picker {
             }
             const [cx, cy, w, h] = p.box;
             return Math.abs(x - cx) < w / 2 && Math.abs(y - cy) < h / 2;
-        }).sort((a, b) => a.area - b.area);
+        }).sort((a, b) => (Number(!!b.overlay) - Number(!!a.overlay))
+                         || (Math.hypot(a.box[0] - x, a.box[1] - y) - Math.hypot(b.box[0] - x, b.box[1] - y)));
         if (!hits.length) return this.pickPoint(x, y);
-        const t = hits[0];
-        this.picks.target = { id: t.id, frame: d.frame, box: t.box };
+        return this.selectSubject(hits[0], this.subjects);
+    }
+
+    /** t (a detection on this frame) becomes the target; every other detection on the frame is excluded.
+     *  Not only the ones near the target: subjects move (a dog that starts far away can run alongside the
+     *  target later, and then LTX would keep it as attached). Each exclusion costs a SAM3 track, so keep
+     *  the nearest MAX_OTHERS. */
+    selectSubject(t, subs) {
+        this.picks.target = { id: t.id, frame: this.frame, box: t.box };
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
-        // Exclude every other detection, not only the ones near the target on this frame: subjects move (a dog that
-        // starts far away can run alongside the target later, and then LTX would keep it as attached). Each one
-        // costs a SAM3 track, so keep the nearest MAX_OTHERS.
         const [tx, ty] = t.box;
         const dist = (p) => Math.hypot(p.box[0] - tx, p.box[1] - ty);
-        this.picks.others = this.subjects.filter((p) => p.id !== t.id).sort((a, b) => dist(a) - dist(b)).slice(0, MAX_OTHERS)
-            .map((p) => ({ id: p.id, frame: d.frame, box: p.box }));
+        this.picks.others = subs.filter((p) => p.id !== t.id).sort((a, b) => dist(a) - dist(b)).slice(0, MAX_OTHERS)
+            .map((p) => ({ id: p.id, frame: this.frame, box: p.box }));
         this.writePicks();
         this.render();
+    }
+
+    /** Roto layer list: one chip per detection on this frame -- its name, click = matte that subject, the
+     *  eye hides its mask/box without touching the pick. */
+    updateLayers(subs, tid) {
+        const box = this.layers;
+        if (!box) return;
+        if (!subs || !subs.length) { box.hidden = true; box.replaceChildren(); this._layersKey = ""; return; }
+        const key = `${this.frame}|${subs.map(keyOf).join(",")}|${tid}|${[...this.layerHidden].sort().join(",")}`;
+        if (key === this._layersKey) return;
+        this._layersKey = key;
+        box.hidden = false;
+        box.replaceChildren(...subs.map((p) => {
+            const c = el("span", `sm-layer${p.id === tid ? " on" : ""}`);
+            const dot = el("span", "sm-dot");
+            dot.style.background = p.id === tid ? TARGET : COLORS[p.id % COLORS.length];
+            c.append(dot, el("span", null, p.label ? `${p.id + 1} ${p.label}` : `#${p.id + 1}`));
+            c.title = "Click: matte this subject (the others become excluded)";
+            const k = keyOf(p);
+            const off = this.layerHidden.has(k);
+            const eye = el("button");
+            eye.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${off ? ICON.eyeOff : ICON.eye}</svg>`;
+            eye.title = off ? "Show this subject" : "Hide this subject";
+            eye.onclick = (e) => {
+                e.stopPropagation();
+                this.layerHidden.has(k) ? this.layerHidden.delete(k) : this.layerHidden.add(k);
+                this.render();
+            };
+            c.append(eye);
+            c.onclick = () => this.selectSubject(p, subs);
+            return c;
+        }));
     }
 
     /** Click anywhere that is not a detection: SAM3 segments that point and it becomes the target. */
@@ -1131,15 +1257,26 @@ class Picker {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, c.clientWidth, c.clientHeight);
         this.updateStatus();
-        if (this.tab === "result") return this.renderResult(g);
+        if (this.tab === "result") { this.updateLayers(null); return this.renderResult(g); }
         const r = this.imageRect();
         if (this.img) g.drawImage(this.img, r.x, r.y, r.w, r.h);
 
         const d = this.picks.detect;
-        const onDetect = d && d.frame === this.frame && !this.maskHidden;
-        if (onDetect) {
-            for (const p of this.subjects) {
-                const isT = this.picks.target?.id === p.id;
+        // This frame's detections (Shift+Find stores one set per frame), not only the pick frame's: scrubbing
+        // must not blank the boxes and masks.
+        const subs = this.maskHidden ? null : (this.frameSubjects?.[this.frame]
+            || (d && d.frame === this.frame ? this.subjects : null));
+        let tid = this.picks.target?.box ? this.picks.target.id : null;
+        if (subs && this.picks.target?.box && this.frame !== this.picks.target.frame) {
+            // Off the pick frame ids mean nothing: the subject nearest the target's box is the target.
+            const tb = this.picks.target.box;
+            const cost = (p) => Math.hypot(p.box[0] - tb[0], p.box[1] - tb[1]) + Math.abs(p.box[3] - tb[3]);
+            tid = [...subs].sort((a, b) => cost(a) - cost(b))[0]?.id ?? null;
+        }
+        if (subs) {
+            for (const p of subs) {
+                if (this.layerHidden.has(keyOf(p))) continue;
+                const isT = p.id === tid;
                 const color = isT ? TARGET : COLORS[p.id % COLORS.length];
                 if (p.overlay) {
                     if (isT) {
@@ -1176,6 +1313,7 @@ class Picker {
                 g.fillText(tag, bx + 8, by + 12);
             }
         }
+        this.updateLayers(subs, tid);
         const pt = this.picks.target;
         if (pt && !pt.box && pt.frame === this.frame) {
             const ov = this.parts[pt.token];
@@ -1209,7 +1347,7 @@ class Picker {
             : !this.info ? "Connect the plate to 'images', then click Load plate."
             : !this.picks.target && !d ? "Step 2: click the subject you want to matte. Hard to click? Type it in Find (top right)."
             : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
-            : !onDetect && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
+            : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
             : !this.picks.target ? "Click a detection, or anything else, to matte it. Other detections are excluded."
             : "Fix the pick: Alt-click cuts a part, Shift-click adds one (the glass, the table), Ctrl-click removes. Then Preview.";
     }
@@ -1250,8 +1388,7 @@ class Picker {
         const inside = this.frame >= first && this.frame < first + q.frames;
         this.hint.style.background = inside ? "" : "#4a3514e6";
         this.hint.textContent = inside
-            ? `${range} · ${q.mode} · frame ${q.first_frame + it.frame} · drag to wipe plate | ${key}` +
-              (q.out_dir ? ` · saved: ${q.out_dir}` : "")
+            ? `${range} · ${q.mode} · drag to wipe · ${key}` + (q.out_dir ? ` · saved: ${q.out_dir}` : "")
             : `Frame ${this.num(this.frame)} is outside this render (${range}). Showing the nearest rendered frame.` +
               (kind === "preview" ? " Render full shot to do the rest." : "");
     }

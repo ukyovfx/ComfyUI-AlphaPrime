@@ -71,6 +71,8 @@ class Plate(io.ComfyNode):
 
     @classmethod
     def execute(cls, images, start, count):
+        if images.dtype == torch.uint8:  # PlateInput already decoded to uint8: slice, no conversion pass
+            return io.NodeOutput(images[start:start + count].clone())
         src = images[start:start + count]
         out = torch.empty(src.shape, dtype=torch.uint8)
         for i in range(0, src.shape[0], 16):  # in slices: no full float32 temporary
@@ -103,7 +105,8 @@ class Frame(io.ComfyNode):
     @classmethod
     def execute(cls, images, index):
         i = max(0, min(index, images.shape[0] - 1))
-        return io.NodeOutput(images[i:i + 1].float().clamp(0, 1))
+        f = images[i:i + 1]
+        return io.NodeOutput(f.float() / 255.0 if f.dtype == torch.uint8 else f.float().clamp(0, 1))
 
 
 class PlateProxy(io.ComfyNode):
@@ -129,7 +132,8 @@ class PlateProxy(io.ComfyNode):
         for i in range(n):
             path = os.path.join(out_dir, f"f{i:05d}.jpg")
             if not os.path.isfile(path):
-                img = (images[i].float().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8)
+                img = (images[i].cpu().numpy() if images.dtype == torch.uint8
+                       else (images[i].float().clamp(0, 1).cpu().numpy() * 255).astype(np.uint8))
                 Image.fromarray(img).resize(size).save(path, quality=85)
             pbar.update(1)
         info = {"frames": int(n), "width": int(w), "height": int(h), "fingerprint": fp, "subfolder": sub.replace("\\", "/"),
@@ -137,8 +141,107 @@ class PlateProxy(io.ComfyNode):
         return io.NodeOutput(ui={"alphaprime_plate": [info]})
 
 
+VIDEO_EXT = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v")
+
+
+def _plate_spec(path):
+    """Plate path as typed, quotes stripped (relative paths resolve via seq_spec)."""
+    p = (path or "").strip().strip('"')
+    if not p:
+        raise ValueError("AlphaPrime: set 'plate file / sequence' or connect the images input")
+    return p
+
+
+def _video_frames(path, first, last):
+    """uint8 [N,H,W,3] frames of a video's 1-based ordinal range [first, last] (0 = open end), decoded
+    straight into one preallocated array: no frame list, no float32 copy (a 4K x 100 f plate is about
+    2.4 GB, not about 10)."""
+    import av
+
+    with av.open(path) as c:
+        total = int(c.streams.video[0].frames or 0)  # mp4/mov/mkv carry it; a few containers do not
+    lo = max(1, int(first or 1))
+    hi = int(last) if last else total
+    if hi and hi < lo:
+        raise ValueError(f"AlphaPrime: plate frame range {first}-{last} is empty")
+    out, got, filled = None, [], 0
+    with av.open(path) as c:
+        for i, f in enumerate(c.decode(video=0), start=1):
+            if i < lo:
+                continue
+            if hi and i > hi:
+                break
+            arr = f.to_ndarray(format="rgb24")
+            if out is None and hi:
+                out = np.empty((hi - lo + 1,) + arr.shape, np.uint8)
+            if out is None:
+                got.append(arr)  # unknown frame count: collect, then stack once
+            elif filled < out.shape[0]:
+                out[filled] = arr
+            filled += 1
+    if out is None:
+        out = np.stack(got) if got else np.empty((0, 1, 1, 3), np.uint8)
+    elif filled < out.shape[0]:
+        out = out[:filled]
+    if not len(out):
+        raise ValueError(f"AlphaPrime: no frames decoded from {os.path.basename(path)} "
+                         f"(range {first or 1}-{last or 'end'})")
+    return out
+
+
+def _seq_frames(path, first, last):
+    """uint8 [N,H,W,3] frames of an image sequence: frame numbers in [first, last] (0 = open end)."""
+    files = V.seq_files(path)
+    if first or last:
+        files = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
+    if not files:
+        raise ValueError(f"AlphaPrime: no plate frames found for {path} (range {first or 'start'}-{last or 'end'})")
+    arr = np.empty((len(files),) + V.read_image(files[0][1]).shape, np.uint8)
+    for i, f in enumerate(files):
+        arr[i] = V.read_image(f[1])
+    return arr
+
+
+def _is_video(path):
+    return path.lower().endswith(VIDEO_EXT) and os.path.isfile(path)
+
+
+def plate_probe(path, first, last):
+    """(frame count, height, width) of the plate's range without materializing it: node.py needs only the
+    shape to chunk the shot, so the decode happens once, in the graph."""
+    p = _plate_spec(path)
+    spec = V.seq_spec(p)
+    if _is_video(spec):
+        import av
+
+        with av.open(spec) as c:
+            stream = c.streams.video[0]
+            total = int(stream.frames or 0)
+            h, w = int(stream.codec_context.height or 0), int(stream.codec_context.width or 0)
+            if not total or not (h and w):  # container omitted the count: decode once to count (no RAM held)
+                for f in c.decode(video=0):
+                    total += 1
+                    if not (h and w):
+                        h, w = f.to_ndarray(format="rgb24").shape[:2]
+        lo, hi = max(1, int(first or 1)), int(last) if last else total
+        n = 0 if not hi else min(hi, total) - lo + 1
+        if n <= 0:
+            raise ValueError(f"AlphaPrime: plate frame range {first or 1}-{last or 'end'} is outside the video "
+                             f"({total} frames)")
+        return n, h, w
+    files = V.seq_files(p)
+    if first or last:
+        files = [f for f in files if (not first or (f[0] or 0) >= first) and (not last or (f[0] or 0) <= last)]
+    if not files:
+        raise ValueError(f"AlphaPrime: no plate frames found for {p} (range {first or 'start'}-{last or 'end'})")
+    h, w = V.read_image(files[0][1]).shape[:2]
+    return len(files), h, w
+
+
 class PlateInput(io.ComfyNode):
-    """Integrated plate loader (Read node): sequence pattern/folder or video file -> IMAGE."""
+    """Integrated plate loader (Read node): sequence pattern/folder or video file -> uint8 IMAGE (a quarter
+    of float32 RAM; every stage that needs floats converts its own slice). first/last: frame NUMBERS for a
+    sequence (1001), 1-based frame POSITIONS for a video; 0 = open end."""
     @classmethod
     def define_schema(cls):
         return _schema("AlphaPrime_PlateInput",
@@ -146,24 +249,10 @@ class PlateInput(io.ComfyNode):
                        [io.Image.Output("images")])
     @classmethod
     def execute(cls, path, first, last):
-        path = (path or "").strip().strip('"')
-        if not path: raise ValueError("AlphaPrime: set plate path or connect images")
-        if path.lower().endswith((".mp4",".mov",".mkv",".webm",".avi",".m4v")) and os.path.isfile(path):
-            import av
-            frames=[]
-            with av.open(path) as c:
-                for i,f in enumerate(c.decode(video=0)):
-                    if first and i+1<first: continue
-                    if last and i+1>last: break
-                    frames.append(f.to_ndarray(format="rgb24"))
-            arr=np.stack(frames)
-        else:
-            files=V.seq_files(path)  # ((frame_number, path), ...)
-            if first or last:
-                files=[f for f in files if (not first or (f[0] or 0)>=first) and (not last or (f[0] or 0)<=last)]
-            arr=np.stack([V.read_image(f[1]) for f in files])  # uint8 RGB
-            return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)/255.0))
-        return io.NodeOutput(torch.from_numpy(arr.astype(np.float32)/255.0))
+        p = _plate_spec(path)
+        spec = V.seq_spec(p)
+        arr = _video_frames(spec, first, last) if _is_video(spec) else _seq_frames(p, first, last)
+        return io.NodeOutput(torch.from_numpy(arr))
 
 class TrackMasks(io.ComfyNode):
     """SAM3Propagate output (dict frame -> [obj,H,W]) -> MASK [count,H,W] for the processed range.
@@ -530,7 +619,9 @@ class Proxy(io.ComfyNode):
         pw, ph = E.proxy_size(w, h, scale=scale)
         out = torch.empty((n, ph, pw, images.shape[3]), dtype=torch.float32)
         for i in range(0, n, 16):  # in slices: no full float32 copy of the native batch
-            for j, fr in enumerate(images[i:i + 16].float().clamp(0, 1).cpu().numpy()):
+            src = images[i:i + 16]
+            src = src.float() / 255.0 if src.dtype == torch.uint8 else src.float().clamp(0, 1)
+            for j, fr in enumerate(src.cpu().numpy()):
                 out[i + j] = torch.from_numpy(cv2.resize(fr, (pw, ph), interpolation=cv2.INTER_AREA))
         return io.NodeOutput(out)
 
@@ -907,8 +998,11 @@ class Final(io.ComfyNode):
             comp_t = torch.empty(out.shape + (3,), dtype=torch.float32)
             for f in range(n):
                 a = E._f32(out[f])[..., None]
-                rgb = (p[f].astype(np.float32) / 255.0 if native is None else
-                       native_plate[native_start + f].float().clamp(0, 1).cpu().numpy())
+                if native is None:
+                    rgb = p[f].astype(np.float32) / 255.0
+                else:
+                    fr = native_plate[native_start + f]
+                    rgb = (fr.float() / 255.0 if fr.dtype == torch.uint8 else fr.float().clamp(0, 1)).cpu().numpy()
                 comp_t[f] = torch.from_numpy(rgb * a + 0.5 * (1 - a))
         else:
             comp_t = torch.zeros(1, 64, 64, 3)
@@ -948,6 +1042,8 @@ class EdgeColour(io.ComfyNode):
         A = _h(alpha)
         n, H, W = A.shape
         P = _h(images)[start:start + n]
+        if P.dtype == np.uint8:  # PlateInput's uint8 plate: the colour maths are display-referred 0-1
+            P = P.astype(np.float32) / 255.0
         if P.shape[1] < H or P.shape[2] < W:
             raise ValueError(f"edge colour: plate {P.shape[2]}x{P.shape[1]} is smaller than the alpha {W}x{H}")
         P = P[:, :H, :W]
