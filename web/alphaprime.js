@@ -92,7 +92,7 @@ const css = `
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;accent-color:${BRAND.purple};margin:0}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber}66;transform:none;width:auto}.sm-span-btns{display:flex;gap:4px}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;accent-color:${BRAND.purple};margin:0}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber}66;transform:none;width:auto}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -479,6 +479,9 @@ class Picker {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
             if (e.key.toLowerCase() === "h") { this.maskHidden = !this.maskHidden; this.render(); }
             if (e.key === " ") { e.preventDefault(); this.togglePlay(); }
+            if (e.key.toLowerCase() === "j") this.play(-1);
+            if (e.key.toLowerCase() === "k") this.stopPlay();
+            if (e.key.toLowerCase() === "l") this.play(1);
             if (e.key.toLowerCase() === "i") this.setSpan("in");
             if (e.key.toLowerCase() === "o") this.setSpan("out");
         });
@@ -505,7 +508,16 @@ class Picker {
             b.addEventListener("pointerdown", (e) => e.stopPropagation());
             this.spanBtns.append(b);
         }
-        this.scrub.append(this.slider, this.frameLabel, this.markers, this.spanBtns);
+        this.transport = el("div", "sm-span-btns sm-transport");
+        this.playBtns = {};
+        for (const [dir, t, title] of [[-1, "\u25C0\u25C0", "Reverse play (J)"], [1, "\u25B6", "Play (L / Space)"], [0, "\u23F8", "Stop (K)"]]) {
+            const b = el("button", null, t); b.type = "button"; b.title = title;
+            b.onclick = () => dir ? this.play(dir) : this.stopPlay();
+            b.addEventListener("pointerdown", (e) => e.stopPropagation());
+            this.playBtns[dir] = b;
+            this.transport.append(b);
+        }
+        this.scrub.append(this.transport, this.slider, this.frameLabel, this.markers, this.spanBtns);
 
         this.status = el("div", "sm-bar");
         this.qc = el("div", "sm-qc");
@@ -1020,17 +1032,32 @@ class Picker {
 
     /** Space over the plate: play/pause at the node's fps (stops on the last frame, or when leaving the pick
      *  tab). Seeks one frame at a time and waits for its JPEG, so scrubbing stays smooth with no request flood. */
-    togglePlay() {
-        if (this.playTimer) { clearTimeout(this.playTimer); this.playTimer = null; return; }
-        if (!this.info || this.tab !== "pick" || this.frame >= this.info.frames - 1) return;
+    syncTransport() {
+        for (const [dir, b] of Object.entries(this.playBtns || {}))
+            b.classList.toggle("on", !!this.playTimer && this.playDir === Number(dir));
+    }
+    stopPlay() {
+        if (this.playTimer) clearTimeout(this.playTimer);
+        this.playTimer = null; this.playDir = 0; this.syncTransport();
+    }
+    togglePlay() { this.playTimer ? this.stopPlay() : this.play(1); }
+    /** Play (dir=1) / reverse play (dir=-1) at the node's fps; stops at either end or when leaving the pick tab. */
+    play(dir) {
+        this.stopPlay();
+        if (!this.info || this.tab !== "pick") return;
+        if (dir > 0 && this.frame >= this.info.frames - 1) return;
+        if (dir < 0 && this.frame <= 0) return;
+        this.playDir = dir;
         const fps = Math.max(1, Number(this.w.fps?.value) || 24);
         const step = async () => {
             if (!this.playTimer) return;  // stopped while the last seek was loading
-            if (this.tab !== "pick" || this.frame >= this.info.frames - 1) { this.playTimer = null; return; }
-            await this.seek(this.frame + 1);
+            const next = this.frame + dir;
+            if (this.tab !== "pick" || next < 0 || next > this.info.frames - 1) { this.stopPlay(); return; }
+            await this.seek(next);
             if (this.playTimer) this.playTimer = setTimeout(step, 1000 / fps);
         };
         this.playTimer = setTimeout(step, 1000 / fps);
+        this.syncTransport();
     }
 
     /** The detect prompt as typed, normalised ("dog,  person" -> "dog, person"); "person" when empty. */
