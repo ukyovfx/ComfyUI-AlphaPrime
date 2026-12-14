@@ -41,7 +41,7 @@ const MAX_DETECTIONS = 12;  // the one Find cap (SAM3 node, JS and the report no
 const SANS = `"Hanken Grotesk", "Segoe UI", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", "Cascadia Mono", Consolas, monospace`;
 const css = `
-.sm-root{display:flex;flex-direction:column;gap:6px;font:12.5px/1.4 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
+.sm-root{display:flex;flex-direction:column;gap:8px;font:12.5px/1.4 ${SANS};color:${BRAND.text};width:100%;height:100%;box-sizing:border-box;padding:2px 0 4px}
 .sm-file{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:62%;height:26px;box-sizing:border-box;padding:0 11px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;font:11px/1 ${MONO};color:${BRAND.muted}}
 .sm-file .sm-dot{flex:0 0 7px}.sm-file span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sm-file.ok{border-color:${BRAND.good}66;color:${BRAND.text}}.sm-file.warn{border-color:${BRAND.amber}88;color:${BRAND.text}}
@@ -62,9 +62,13 @@ const css = `
 .sm-btn.small{--h:26px;height:var(--h);padding:0 10px;font-size:11.5px}
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.sm-outpanel{display:flex;flex-direction:column;gap:4px;border:1px solid ${BRAND.line};border-radius:8px;padding:7px 9px;background:${BRAND.navy}}
-.sm-outrow{display:flex;align-items:center;gap:8px}
-.sm-outlabel{flex:0 0 auto;font:600 11px/1 ${SANS};color:${BRAND.muted}}
+.sm-outpanel{display:flex;flex-direction:column;gap:8px;border:1px solid ${BRAND.line};border-radius:8px;padding:10px 12px;background:${BRAND.navy}}
+.sm-outrow{display:flex;align-items:center;gap:8px;min-width:0}
+.sm-outlabel{flex:0 0 64px;font:600 11px/1 ${SANS};color:${BRAND.muted}}
+.sm-outlabel.inline{flex:0 0 auto;margin-left:8px}
+.sm-outrow .sm-select{flex:0 0 auto;min-width:92px}
+.sm-outfoot{display:flex;flex-direction:column;gap:2px;border-top:1px solid ${BRAND.line};padding-top:8px;min-width:0}
+.sm-actions .sm-btn,.sm-actions .sm-select{--h:34px;height:34px}
 .sm-outbox{flex:1;min-width:0;height:30px;box-sizing:border-box;border:1px solid ${BRAND.line};border-radius:8px;background:${BRAND.navy2}}
 .sm-outbox:focus-within{border-color:${BRAND.amber}}
 .sm-outdir{font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
@@ -495,9 +499,9 @@ class Picker {
         this.newBtn.title = "Done with this subject? Keeps its files, clears the picks, and renders the next subject " +
             "(another person on the same plate) into its own folder (filename_prefix _2, _3...)";
         this.newBtn.onclick = () => this.newSubject();
-        this.previewBtn = btn("small quiet", "preview", "Preview 49f");
+        this.previewBtn = btn("", "preview", "Preview 49f");
         this.previewBtn.onclick = () => this.queue(true);
-        this.runBtn = btn("primary main", "run", "Render");
+        this.runBtn = btn("primary main", "run", "Render");  // same 34px row height as Preview / preset (CSS .sm-actions)
         this.runBtn.onclick = () => this.queue(false);
         // Output settings are always on the Render screen (not buried in Advanced): where it saves,
         // in what format, and where the last render actually went (kept in picks, survives reload).
@@ -522,13 +526,19 @@ class Picker {
         }
         for (const ev of ["pointerdown", "mousedown"]) this.scaleSel.addEventListener(ev, (e) => e.stopPropagation());
         this.scaleSel.onchange = () => { if (this.w.output_scale) this.w.output_scale.value = this.scaleSel.value; this.syncOutput(); };
+        // Two rows with one label column: folder on top, format + resolution under it, then the resolved paths.
         const outRow = el("div", "sm-outrow");
         const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
-        outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.formatSel, this.scaleSel);
+        outRow.append(el("span", "sm-outlabel", "Output"), outWrap);
+        const fmtRow = el("div", "sm-outrow");
+        fmtRow.append(el("span", "sm-outlabel", "Format"), this.formatSel,
+                      el("span", "sm-outlabel inline", "Resolution"), this.scaleSel);
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-outdir");
+        const outFoot = el("div", "sm-outfoot");
+        outFoot.append(this.outDir, this.lastOut);
         this.outPanel = el("div", "sm-outpanel");
-        this.outPanel.append(outRow, this.outDir, this.lastOut);
+        this.outPanel.append(outRow, fmtRow, outFoot);
         this.actions = el("div", "sm-actions");
         // Preset select lives on the Render screen: it is a quality/output choice, not part of picking.
         const sel = el("select", "sm-select"); this.presetSel = sel;
