@@ -1178,7 +1178,7 @@ class Picker {
                         tg.fillStyle = tg.createPattern(chk, "repeat"); tg.fillRect(0, 0, r.w, r.h);
                         tg.globalCompositeOperation = "destination-in";
                         tg.drawImage(p.overlay.canvas, 0, 0, r.w, r.h);
-                        g.globalAlpha = 0.85; g.drawImage(tmp, r.x, r.y); g.globalAlpha = 1;
+                        g.globalAlpha = 0.5; g.drawImage(tmp, r.x, r.y); g.globalAlpha = 1;
                     } else {
                         g.globalAlpha = 0.35;
                         g.drawImage(p.overlay.canvas, r.x, r.y, r.w, r.h);
