@@ -463,12 +463,24 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 print(f"[AlphaPrime] proxy scale {pscale:.2f} ({pw}x{ph} -> "
                       f"{E.proxy_size(W, H, scale=pscale)[0]}x{E.proxy_size(W, H, scale=pscale)[1]})")
                 pw, ph = E.proxy_size(W, H, scale=pscale)
-        run_preflight(fast_attention=fast_attention,
-                      kitchen_available=_kitchen_attention(),
-                      width=pw, height=ph,
-                      chunk_frames=L, native_edges=native_edges,
-                      native_width=W, native_height=H,
-                      chunk_passes=passes, steps=steps)
+        # Preflight may shrink the chunk to fit free VRAM (8n+1 steps,
+        # staying above the overlap so starts advance); rebuild the plan.
+        fitted = run_preflight(fast_attention=fast_attention,
+                               kitchen_available=_kitchen_attention(),
+                               width=pw, height=ph,
+                               chunk_frames=L, native_edges=native_edges,
+                               native_width=W, native_height=H,
+                               chunk_passes=passes, steps=steps,
+                               min_chunk_frames=8 * math.ceil(overlap / 8) + 1)
+        if fitted and fitted != L:
+            L = fitted
+            if render == RENDER[1]:
+                count = min(count, L)
+            starts = E.chunk_starts(count, L, max(1, L - overlap))
+            if len(starts) > 24:
+                raise ValueError(f"{count} frames needs {len(starts)} chunks at the VRAM-fitted "
+                                 f"chunk size {L} (max 24): free GPU memory, lower 'overlap frames', "
+                                 "or split the shot")
 
         g = GraphBuilder()
         if src is None:
