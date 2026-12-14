@@ -66,7 +66,7 @@ const css = `
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sm-ov-tl,.sm-ov-tr{position:absolute;top:10px;z-index:2}.sm-ov-tl{left:10px}.sm-ov-tr{right:10px}
-.sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
+.sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty.bar .sm-empty-text{display:none}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
 .sm-empty-title{font:700 16px/1.2 ${SANS};color:${BRAND.text}}
 .sm-empty-text{font:12.5px/1.45 ${SANS};color:${BRAND.muted};max-width:46ch}
 .sm-btn.big{--h:38px;height:var(--h);padding:0 20px;font-size:13.5px}
@@ -90,7 +90,7 @@ const css = `
 .sm-input{flex:1;min-width:0;background:transparent;border:0;color:${BRAND.text};padding:0 10px;font:12.5px/1 ${SANS};outline:none}
 .sm-input::placeholder{color:${BRAND.muted}}
 .sm-find .sm-btn{height:auto;border:0;border-left:1px solid ${BRAND.line};border-radius:0}
-.sm-view{position:relative;flex:1 1 auto;min-height:340px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
+.sm-view{position:relative;flex:0 0 auto;width:100%;aspect-ratio:16/9;min-height:180px;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:10px;overflow:hidden}
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0acc;border-radius:8px;padding:5px 9px;pointer-events:none}
 .sm-chip{display:inline-flex;gap:5px;align-items:center;background:${BRAND.navy};border:1px solid ${BRAND.line};border-radius:999px;padding:1px 9px;font:10.5px/1.6 ${MONO};color:${BRAND.muted}}
@@ -477,7 +477,7 @@ class Picker {
         this.actions = el("div", "sm-actions");
         this.actions.append(this.clearBtn, this.newBtn, this.outBox, el("span", "sm-sp"), this.previewBtn, this.runBtn);
 
-        const view = el("div", "sm-view");
+        const view = this.view = el("div", "sm-view");
         this.canvas = el("canvas");
         this.hint = el("div", "sm-hint");
         view.append(this.canvas, this.hint, this.tabs, this.findEl, this.emptyCard);
@@ -929,7 +929,10 @@ class Picker {
             b.classList.toggle("done", (k === "plate" && plate) || (k === "subject" && subject) || (k === "render" && result));
         }
         this.emptyCard.hidden = mode !== "plate" || this.tab === "result";
-        this.emptyCard.classList.remove("bar");
+        // Loaded plate: only a bottom bar over the image, never the full Change-plate card.
+        this.emptyCard.classList.toggle("bar", plate);
+        if (this.view) this.view.style.aspectRatio = plate && this.info.width && this.info.height
+            ? `${this.info.width}/${this.info.height}` : "16/9";
         this.emptyTitle.textContent = plate ? "Change plate" : "Drop plate here";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
