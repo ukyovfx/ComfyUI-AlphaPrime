@@ -446,7 +446,7 @@ class Picker {
         this.promptBox = el("input", "sm-input");
         this.promptBox.placeholder = "person, dog, bike…";
         this.promptBox.title = "What to detect. Comma-separate several (e.g. 'dog, person' to also exclude people)";
-        this.promptBox.value = this.picks.prompt || this.picks.detect?.prompt || "person";
+        this.promptBox.value = this.picks.prompt || this.picks.detect?.prompt || "";
         // Keys typed here must not reach the graph canvas (Delete, Ctrl+C, space...).
         for (const ev of ["keydown", "keyup", "keypress"]) this.promptBox.addEventListener(ev, (e) => e.stopPropagation());
         this.promptBox.addEventListener("keydown", (e) => { if (e.key === "Enter") this.detect(); });
