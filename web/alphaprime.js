@@ -14,7 +14,7 @@ const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
 const VERSION = "0.2.0";
-const ADVANCED = ["quality", "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
+const ADVANCED = ["quality", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
     "native_edges", "edge_colour", "track_backward"];
@@ -460,8 +460,14 @@ class Picker {
         this.previewBtn.onclick = () => this.queue(true);
         this.runBtn = btn("", "run", "Render full shot");
         this.runBtn.onclick = () => this.queue(false);
+        this.outBox = el("input", "sm-input sm-out");
+        this.outBox.placeholder = "output (e.g. alphaprime/shot)";
+        this.outBox.title = "Output path prefix under ComfyUI/output";
+        this.outBox.value = this.w.filename_prefix?.value || "";
+        for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
+        this.outBox.addEventListener("change", () => { if (this.w.filename_prefix) this.w.filename_prefix.value = this.outBox.value; });
         this.actions = el("div", "sm-actions");
-        this.actions.append(this.clearBtn, this.newBtn, el("span", "sm-sp"), this.runBtn, this.previewBtn);
+        this.actions.append(this.clearBtn, this.newBtn, this.outBox, el("span", "sm-sp"), this.runBtn, this.previewBtn);
 
         const view = el("div", "sm-view");
         this.canvas = el("canvas");
@@ -533,6 +539,7 @@ class Picker {
 
         HIDDEN.forEach((n) => hideWidget(this.w[n]));
         ADVANCED.forEach((n) => hideWidget(this.w[n]));
+        hideWidget(this.w.filename_prefix);  // shown as outBox near Render instead
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -1346,7 +1353,7 @@ class Picker {
                 e.stopPropagation();
                 this.selectSubject(p, subs, at);
                 const name = this.layerName(p).replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || `layer_${p.id + 1}`;
-                if (this.w.filename_prefix) this.w.filename_prefix.value = `alphaprime/${name}`;
+                if (this.w.filename_prefix) { this.w.filename_prefix.value = `alphaprime/${name}`; if (this.outBox) this.outBox.value = this.w.filename_prefix.value; }
                 this.queue(false);
             };
             c.append(eye, exp);
