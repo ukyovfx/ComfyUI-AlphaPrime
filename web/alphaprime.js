@@ -444,7 +444,7 @@ class Picker {
         this.canvas.tabIndex = 0;
         this.canvas.addEventListener("keydown", (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); this.undo(); }
-            if (e.key.toLowerCase() === "m") { this.maskHidden = !this.maskHidden; this.render(); }
+            if (e.key.toLowerCase() === "h") { this.maskHidden = !this.maskHidden; this.render(); }
         });
         this.canvas.addEventListener("pointermove", (e) => { if (e.buttons && this.tab === "result") this.onPointer(e); });
         this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
