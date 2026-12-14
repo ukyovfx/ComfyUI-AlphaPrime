@@ -871,9 +871,10 @@ class Picker {
         // plate fall back to the full "Drop plate here" card over a black canvas.
         const plate = !!this.info, subject = !!this.picks.target || this.everyone(), result = !!this.result;
         const now = this.stepOverride || (!plate ? "plate" : !subject ? "subject" : "render");
+        const order = ["plate", "subject", "render"];
         for (const [k, s] of Object.entries(this.steps)) {
             const done = k === "plate" ? plate : k === "subject" ? subject : result;
-            s.classList.toggle("done", done && k !== now);
+            s.classList.toggle("done", done && order.indexOf(k) < order.indexOf(now));
             s.classList.toggle("now", k === now);
         }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
