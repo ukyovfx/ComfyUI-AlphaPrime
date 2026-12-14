@@ -555,12 +555,10 @@ class Picker {
         }
         this.transport = el("div", "sm-span-btns sm-transport");
         this.playBtns = {};
-        // Standard transport: |< first frame, > play, || pause, >| last frame (reverse play stays on J).
+        // Transport: reverse play + one play/pause toggle button.
         for (const [key, t, title, fn] of [
-            ["first", "|\u25C0", "First frame", () => { this.stopPlay(); this.seek(0); }],
-            [1, "\u25B6", "Play (L / Space)", () => this.play(1)],
-            [0, "\u23F8", "Pause (K)", () => this.stopPlay()],
-            ["last", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.info.frames - 1); }],
+            [-1, "\u25C0\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
+            [1, "\u25B6", "Play (L / Space)", () => this.playDir === 1 && this.playTimer ? this.stopPlay() : this.play(1)],
         ]) {
             const b = el("button", null, t); b.type = "button"; b.title = title;
             b.onclick = fn;
@@ -1215,6 +1213,12 @@ class Picker {
     syncTransport() {
         for (const [dir, b] of Object.entries(this.playBtns || {}))
             b.classList.toggle("on", !!this.playTimer && this.playDir === Number(dir));
+        const toggle = this.playBtns?.[1];
+        if (toggle) {
+            const playing = !!this.playTimer && this.playDir === 1;
+            toggle.textContent = playing ? "\u23F8" : "\u25B6";
+            toggle.title = playing ? "Pause (K / Space)" : "Play (L / Space)";
+        }
     }
     stopPlay() {
         if (this.playTimer) clearTimeout(this.playTimer);
