@@ -815,7 +815,10 @@ class Picker {
 
     /** Show only what the current step needs (first-time users see one next action, never the whole toolbar). */
     syncUI() {
-        const plate = !!(this.info && this.img), subject = !!this.picks.target || this.everyone(), result = !!this.result;
+        // info alone means a plate is loaded: this.img is only the temp proxy preview, which is gone after a
+        // ComfyUI restart (seek fails) while info/picks survive in the workflow. Gating on img made a loaded
+        // plate fall back to the full "Drop plate here" card over a black canvas.
+        const plate = !!this.info, subject = !!this.picks.target || this.everyone(), result = !!this.result;
         const now = this.stepOverride || (!plate ? "plate" : !subject ? "subject" : "render");
         for (const [k, s] of Object.entries(this.steps)) {
             const done = k === "plate" ? plate : k === "subject" ? subject : result;
@@ -823,9 +826,11 @@ class Picker {
             s.classList.toggle("now", k === now);
         }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
-        this.emptyCard.hidden = (plate && now !== "plate") || this.tab === "result";
-        this.emptyCard.classList.toggle("bar", plate && now === "plate");  // loaded: bottom bar, never cover the image
-        this.emptyTitle.textContent = plate && now === "plate" ? "Change plate" : "Drop plate here";
+        // Never show the empty/drop card once a plate is loaded (info set), whatever step/tab/img state:
+        // changing the plate goes through the plate field + reload button in the stepper.
+        this.emptyCard.hidden = plate || this.tab === "result";
+        this.emptyCard.classList.remove("bar");
+        this.emptyTitle.textContent = "Drop plate here";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
@@ -897,10 +902,11 @@ class Picker {
             try {
                 const name = `f${String(want).padStart(5, "0")}.jpg`;
                 const im = await loadImage(api.apiURL(`/view?filename=${name}&subfolder=${encodeURIComponent(this.info.subfolder)}&type=temp`));
-                if (want === this.frame) this.img = im;
+                if (want === this.frame) { this.img = im; this.imgMissing = false; }
             } catch (e) {
-                this.img = null;  // temp proxies are cleared on restart
-                this.hint.textContent = "Click Load plate to show the plate.";
+                // Temp proxies are cleared on restart. Keep any previous frame instead of going black;
+                // render() shows the reload hint while imgMissing (info/picks are still valid).
+                this.imgMissing = true;
             }
         }
         this.render();
@@ -1454,6 +1460,7 @@ class Picker {
         this.hint.textContent = warn ? `⚠ ${warn.warning}`
             : this.picks.stale ? "⚠ The plate changed (crop/resize/new clip) after picking: Load plate, then pick again."
             : !this.info ? "Connect the plate to 'images', then click Load plate."
+            : this.imgMissing ? "Plate is loaded, but its preview is gone (ComfyUI restart clears it). Click the reload icon next to Advanced to show it again."
             : !this.picks.target && !d ? "Step 2: click the subject you want to matte. Hard to click? Type it in Find (top right)."
             : !this.picks.target ? `1. Click the subject  2. Preview  3. Render`
             : !subs && this.picks.target.frame !== this.frame ? "Cuts/adds can go on any frame (place them where the part first appears)."
