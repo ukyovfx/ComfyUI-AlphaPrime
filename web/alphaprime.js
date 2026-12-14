@@ -508,13 +508,20 @@ class Picker {
             this.syncOutput();
         });
         this.formatSel = el("select", "sm-select");
-        this.formatSel.title = "Matte format: png16 = 16-bit PNG · exr = half-float EXR";
-        for (const v of ["png16", "exr"]) { const o = el("option", null, v); o.value = v; this.formatSel.append(o); }
+        this.formatSel.title = "Matte format: png16 = 16-bit PNG · exr16 = half-float EXR · exr32 = float EXR";
+        for (const v of ["png16", "exr16", "exr32"]) { const o = el("option", null, v); o.value = v; this.formatSel.append(o); }
         for (const ev of ["pointerdown", "mousedown"]) this.formatSel.addEventListener(ev, (e) => e.stopPropagation());
         this.formatSel.onchange = () => { if (this.w.format) this.w.format.value = this.formatSel.value; this.syncOutput(); };
+        this.scaleSel = el("select", "sm-select");
+        this.scaleSel.title = "Output resolution: native = plate size · half = half width/height";
+        for (const [v, t] of [["native", "native"], ["half", "half"]]) {
+            const o = el("option", null, t); o.value = v; this.scaleSel.append(o);
+        }
+        for (const ev of ["pointerdown", "mousedown"]) this.scaleSel.addEventListener(ev, (e) => e.stopPropagation());
+        this.scaleSel.onchange = () => { if (this.w.output_scale) this.w.output_scale.value = this.scaleSel.value; this.syncOutput(); };
         const outRow = el("div", "sm-outrow");
         const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
-        outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.formatSel);
+        outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.formatSel, this.scaleSel);
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-outdir");
         this.outPanel = el("div", "sm-outpanel");
@@ -621,6 +628,7 @@ class Picker {
         ADVANCED.forEach((n) => hideWidget(this.w[n]));
         hideWidget(this.w.filename_prefix);  // shown as outBox in the Render output panel instead
         hideWidget(this.w.format);  // shown as the format select next to it
+        hideWidget(this.w.output_scale);  // shown as the resolution select next to that
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -1024,11 +1032,13 @@ class Picker {
         if (!this.outPanel) return;
         const prefix = String(this.w.filename_prefix?.value ?? "").trim();
         if (document.activeElement !== this.outBox) this.outBox.value = this.w.filename_prefix?.value ?? "";
-        const fmt = String(this.w.format?.value ?? "png16");
+        const fmt = String(this.w.format?.value ?? "png16") === "exr" ? "exr16" : String(this.w.format?.value ?? "png16");
         if (this.formatSel.value !== fmt) this.formatSel.value = fmt;
-        const ext = fmt === "exr" ? "exr" : "png";
+        const scale = String(this.w.output_scale?.value ?? "native");
+        if (this.scaleSel && this.scaleSel.value !== scale) this.scaleSel.value = scale;
+        const ext = fmt.startsWith("exr") ? "exr" : "png";
         const show = (folder) => {
-            const text = prefix ? `Saves to: ${folder}  (alpha_#####.${ext})`
+            const text = prefix ? `Saves to: ${folder}  (alpha_#####.${ext}${scale === "half" ? ", half size" : ""})`
                                 : "Saves to: — type an output folder above (e.g. alphaprime/shot)";
             if (this.outDir.textContent !== text) { this.outDir.textContent = text; this.outDir.title = text; }
         };

@@ -14,7 +14,7 @@ from comfy_api.latest import io
 from comfy_execution.graph_utils import GraphBuilder
 
 from . import _engine as E
-from .internal import plate_fingerprint
+from .internal import FORMATS, plate_fingerprint
 from .preflight import run_preflight
 
 NONE = "(none found)"
@@ -238,7 +238,9 @@ class AlphaPrimeGenerator(io.ComfyNode):
                                tooltip="preview chunk = first 49 frames from the pick frame"),
                 io.String.Input("picks", default="{}", multiline=False, tooltip="Set by the picker; JSON."),
                 io.String.Input("filename_prefix", default="alphaprime/shot"),
-                io.Combo.Input("format", options=["png16", "exr"], default="png16"),
+                io.Combo.Input("format", options=FORMATS, default="png16",
+                               tooltip="Matte file format: png16 = 16-bit PNG, exr16 = half-float EXR, "
+                                       "exr32 = float EXR (bigger; alpha gains nothing, edge-colour RGBA keeps full range)."),
                 # models (always visible)
                 _model_input("ltx_model", "LTX-2.5 model"),
                 _model_input("alpha_lora", "alpha-gen IC-LoRA"),
@@ -352,6 +354,10 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "non-subject: a tabletop reflection under a seated subject, a floor shadow. Hair and "
                     "edge detail sit well inside it. Raise it if a body part SAM missed entirely (legs "
                     "under a torso-only pick) gets faded -- or Shift-add that part. 0 = off.")),
+                io.Combo.Input("output_scale", options=["native", "half"], default="native", optional=True,
+                               display_name="output resolution", tooltip=(
+                    "native: alpha/comp at plate size. half: half width/height (area-averaged), for "
+                    "half-res comps or smaller files. The matte is still rendered at full quality first.")),
             ],
             outputs=[io.Mask.Output("alpha"), io.Image.Output("comp")],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
@@ -389,7 +395,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0,
-                selection_cap=80):
+                selection_cap=80, output_scale="native"):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3] if images is not None else (0, 0, 0)
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
@@ -637,7 +643,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
                        others=others, near_px=near_px, filename_prefix=prefix, format=format,
                        first_frame=first_frame + start, save=True, qc=True,
                        comp=comp_wired and edge_colour == "off",
-                       selection_cap=selection_cap, stabilize_radius=stabilize_radius, **final_kw)
+                       selection_cap=selection_cap, stabilize_radius=stabilize_radius,
+                       output_scale=output_scale, **final_kw)
         if edge_colour == "off":  # v0.4.1: the raw plate in the edges
             return io.NodeOutput(final.out(0), final.out(1), expand=g.finalize())
         # v15: the subject's own colour in the edges, from the full-precision plate (native size when v14)

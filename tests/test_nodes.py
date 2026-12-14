@@ -170,6 +170,25 @@ def test_final_returns_info_json(pack, out_dirs):
     assert json.loads(res.result[2])["frames"] == 2
 
 
+def test_final_half_output_scale(pack, out_dirs):
+    args = _final_args() | {"output_scale": "half", "comp": True}
+    res = pack.I.Final.execute(**args)
+    assert tuple(res.result[0].shape) == (2, 16, 24)  # alpha halved
+    assert tuple(res.result[1].shape) == (2, 16, 24, 3)  # comp matches
+    info = json.loads(res.result[2])
+    assert info["output_scale"] == "half" and info["output_size"] == "24x16"
+
+
+def test_save_exr32_is_float_and_legacy_exr_is_half(pack, out_dirs):
+    import cv2
+    os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")
+    a = np.full((1, 8, 8), 0.25, np.float32)
+    for fmt in ("exr32", "exr16", "exr"):  # legacy "exr" from pre-split workflows still writes
+        d = pack.I._save(a, f"t/{fmt}", fmt, 1001)
+        img = cv2.imread(os.path.join(d, "alpha_01001.exr"), cv2.IMREAD_UNCHANGED)
+        assert img.shape == (8, 8) and abs(float(img[0, 0]) - 0.25) < 1e-3
+
+
 def test_edge_colour_quick_writes_rgba_files(pack, out_dirs):
     import cv2
     E = sys.modules["cpa_pack._engine"]

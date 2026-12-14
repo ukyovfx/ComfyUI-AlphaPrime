@@ -908,41 +908,50 @@ def _out_dir(prefix):
     return out
 
 
+FORMATS = ["png16", "exr16", "exr32"]  # index-saved in workflows: append only ("exr" pre-split = exr16)
+
+
+def _exr_type(cv2, fmt):
+    return cv2.IMWRITE_EXR_TYPE_FLOAT if fmt == "exr32" else cv2.IMWRITE_EXR_TYPE_HALF
+
+
 def _save(alpha, prefix, fmt, first_frame):
     import cv2
 
+    exr = str(fmt).startswith("exr")  # legacy "exr" = half-float, as before the 16/32 split
     out_dir = _out_dir(prefix)  # EXR: _video sets OPENCV_IO_ENABLE_OPENEXR at import
     for i, a in enumerate(alpha):
         a = E._f32(a)  # v14 native frames are float16: 65535 overflows it
-        path = os.path.join(out_dir, f"alpha_{first_frame + i:05d}.{'exr' if fmt == 'exr' else 'png'}")
-        if fmt == "exr":
-            ok = cv2.imwrite(path, a.astype(np.float32), [cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF,
+        path = os.path.join(out_dir, f"alpha_{first_frame + i:05d}.{'exr' if exr else 'png'}")
+        if exr:
+            ok = cv2.imwrite(path, a.astype(np.float32), [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
                                                          cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP])
         else:
             ok = cv2.imwrite(path, (np.clip(a, 0, 1) * 65535).round().astype(np.uint16))
         if not ok:
             raise RuntimeError(f"could not write {path}" + (" (OpenCV EXR disabled: start ComfyUI with "
-                                                             "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if fmt == "exr" else ""))
+                                                             "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if exr else ""))
     return out_dir
 
 
 def _save_rgba(F, a, out_dir, fmt, frame):
-    """v15: one frame of the clean colour. EXR: half float, scene-linear, premultiplied. PNG: 16-bit sRGB, straight
+    """v15: one frame of the clean colour. EXR: half (exr16) or float (exr32), scene-linear, premultiplied. PNG: 16-bit sRGB, straight
     alpha (the PNG convention). F: [H,W,3] linear; a: [H,W]."""
     import cv2
 
     a = E._f32(a)
-    path = os.path.join(out_dir, f"rgba_{frame:05d}.{'exr' if fmt == 'exr' else 'png'}")
-    if fmt == "exr":
+    exr = str(fmt).startswith("exr")  # legacy "exr" = half-float
+    path = os.path.join(out_dir, f"rgba_{frame:05d}.{'exr' if exr else 'png'}")
+    if exr:
         rgba =np.dstack([np.clip(F, 0, 1) * a[..., None], a])[..., [2, 1, 0, 3]].astype(np.float32)
-        ok = cv2.imwrite(path, rgba, [cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF,
+        ok = cv2.imwrite(path, rgba, [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
                                       cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP])
     else:
         rgba = np.dstack([E.linear_to_srgb(F), np.clip(a, 0, 1)])[..., [2, 1, 0, 3]]
         ok = cv2.imwrite(path, (rgba * 65535).round().astype(np.uint16))
     if not ok:
         raise RuntimeError(f"could not write {path}" + (" (OpenCV EXR disabled: start ComfyUI with "
-                                                         "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if fmt == "exr" else ""))
+                                                         "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if exr else ""))
 
 
 def _previews(plate, alpha, every, clean=None):
@@ -988,7 +997,7 @@ class Final(io.ComfyNode):
             io.Int.Input("limb_cap", default=90, optional=True), io.Int.Input("front_smoothing", default=3, optional=True),
             io.Mask.Input("selection"), io.Mask.Input("refined"), io.Mask.Input("others"),
             io.Int.Input("near_px", default=15), io.String.Input("filename_prefix", default="alphaprime/shot"),
-            io.Combo.Input("format", options=["png16", "exr"]), io.Int.Input("first_frame", default=1),
+            io.Combo.Input("format", options=FORMATS), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("save", default=True), io.Boolean.Input("qc", default=True),
             io.Boolean.Input("comp", default=True),
             io.Image.Input("native_plate", optional=True), io.Int.Input("native_start", default=0, optional=True),
@@ -998,6 +1007,7 @@ class Final(io.ComfyNode):
             io.Int.Input("selection_cap", default=80, optional=True),
             io.Int.Input("stabilize_radius", default=2, optional=True),
             io.Mask.Input("cuts", optional=True),
+            io.Combo.Input("output_scale", options=["native", "half"], default="native", optional=True),
         ], [io.Mask.Output("alpha"), io.Image.Output("comp"), io.String.Output("info")], output_node=True)
 
     @classmethod
@@ -1005,7 +1015,7 @@ class Final(io.ComfyNode):
                 save, qc, comp=True, ltx_isolated=None, attn_target=None, attn_others=None, depth=None,
                 hair_guide=False, hair_radius=4, occluder_reach=20, limb_cap=90, front_smoothing=3,
                 native_plate=None, native_start=0, tiles=None, coverage=None, tile_count=0, everyone=False,
-                selection_cap=80, stabilize_radius=2, cuts=None):
+                selection_cap=80, stabilize_radius=2, cuts=None, output_scale="native"):
         p = _rgb8(plate)
         L, S, R, O = _h(ltx), _h(selection), _h(refined), _h(others)
         I = _h(ltx_isolated) if ltx_isolated is not None else None
@@ -1064,6 +1074,10 @@ class Final(io.ComfyNode):
                 cut = cv2.GaussianBlur(cv2.dilate(cut, E.ellipse(10)), (0, 0), 3.0)
                 native[f] *= 1.0 - np.clip(cut, 0, 1)
         out = alpha if native is None else np.nan_to_num(native, copy=False, nan=0.0)
+        if output_scale == "half":  # deliver at half plate size (area-averaged alpha, no aliasing)
+            import cv2
+            out = np.stack([cv2.resize(E._f32(out[f]), (max(1, out.shape[2] // 2), max(1, out.shape[1] // 2)),
+                                       interpolation=cv2.INTER_AREA) for f in range(n)])
         out_dir = _save(out, filename_prefix, format, first_frame) if save else ""
         score = E.qc(E.to_gray(p), S, L, alpha) if qc else {}  # QC on the proxy (as for any 1080p plate)
         if comp:  # only built when the node's comp output is wired (a full 1080p shot is several GB)
@@ -1075,10 +1089,14 @@ class Final(io.ComfyNode):
                 else:
                     fr = native_plate[native_start + f]
                     rgb = (fr.float() / 255.0 if fr.dtype == torch.uint8 else fr.float().clamp(0, 1)).cpu().numpy()
+                if rgb.shape[:2] != out.shape[1:3]:
+                    import cv2
+                    rgb = cv2.resize(E._f32(rgb), (out.shape[2], out.shape[1]), interpolation=cv2.INTER_AREA)
                 comp_t[f] = torch.from_numpy(rgb * a + 0.5 * (1 - a))
         else:
             comp_t = torch.zeros(1, 64, 64, 3)
         info = {"mode": mode, "frames": n, "first_frame": first_frame, "out_dir": out_dir, "format": format,
+                "output_scale": output_scale, "output_size": f"{out.shape[2]}x{out.shape[1]}",
                 "ltx_cover": float(np.mean(cover) * 100), **{k: float(v) for k, v in score.items()}}
         if native is not None:
             info.update(native=f"{native.shape[2]}x{native.shape[1]}", native_edges=tiles is not None and len(tiles) > 0,  # empty tiles (no edge found) = scaled up only
@@ -1103,7 +1121,7 @@ class EdgeColour(io.ComfyNode):
             io.Image.Input("images"), io.Int.Input("start", default=0), io.Mask.Input("alpha"),
             io.String.Input("info", default="{}"), io.Combo.Input("mode", options=["quick", "perfect"]),
             io.String.Input("filename_prefix", default="alphaprime/shot"),
-            io.Combo.Input("format", options=["png16", "exr"]), io.Int.Input("first_frame", default=1),
+            io.Combo.Input("format", options=FORMATS), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("comp", default=True),
             io.Image.Input("clean_plate", optional=True), io.Mask.Input("others", optional=True),
         ], [io.Image.Output("comp")], output_node=True)
@@ -1118,7 +1136,10 @@ class EdgeColour(io.ComfyNode):
             P = P.astype(np.float32) / 255.0
         if P.shape[1] < H or P.shape[2] < W:
             raise ValueError(f"edge colour: plate {P.shape[2]}x{P.shape[1]} is smaller than the alpha {W}x{H}")
-        P = P[:, :H, :W]
+        if P.shape[1:3] != (H, W):  # half-size output: match the plate to the alpha, don't crop it
+            P = np.stack([cv2.resize(E._f32(P[f]), (W, H), interpolation=cv2.INTER_AREA) for f in range(n)])
+        else:
+            P = P[:, :H, :W]
         ran, note = "quick", ""
         if mode == "perfect":
             if clean_plate is None:
