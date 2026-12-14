@@ -555,10 +555,11 @@ class Picker {
         }
         this.transport = el("div", "sm-span-btns sm-transport");
         this.playBtns = {};
-        // Transport: reverse play + one play/pause toggle button.
+        // Transport: |◀ reverse play (one arrow) + ▶/⏸ play-pause toggle + ▶| last frame.
         for (const [key, t, title, fn] of [
-            [-1, "\u25C0\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
+            [-1, "|\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
             [1, "\u25B6", "Play (L / Space)", () => this.playDir === 1 && this.playTimer ? this.stopPlay() : this.play(1)],
+            ["end", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.info.frames - 1); }],
         ]) {
             const b = el("button", null, t); b.type = "button"; b.title = title;
             b.onclick = fn;
@@ -1212,7 +1213,8 @@ class Picker {
      *  tab). Seeks one frame at a time and waits for its JPEG, so scrubbing stays smooth with no request flood. */
     syncTransport() {
         for (const [dir, b] of Object.entries(this.playBtns || {}))
-            b.classList.toggle("on", !!this.playTimer && this.playDir === Number(dir));
+            if (dir === "-1" || dir === "1")
+                b.classList.toggle("on", !!this.playTimer && this.playDir === Number(dir));
         const toggle = this.playBtns?.[1];
         if (toggle) {
             const playing = !!this.playTimer && this.playDir === 1;
