@@ -302,43 +302,10 @@ function coverage(a, b) {
 
 /** Collapsible "About" section at the bottom of the node: what it does, who made it, the license. */
 function aboutPanel() {
-    const link = (href, text) => {
-        const a = el("a", "sm-btn", text);
-        a.href = href; a.target = "_blank"; a.rel = "noopener";
-        return a;
-    };
-    const para = (...parts) => {
-        const p = el("p");
-        p.append(...parts.map((x) => (typeof x === "string" ? document.createTextNode(x) : x)));
-        return p;
-    };
-    const details = el("details", "sm-about");
-    const sum = el("summary");
-    const motif = el("span", "sm-motif");
-    [BRAND.blue, BRAND.purple, BRAND.amber].forEach((c, i) => {
-        if (i) motif.append(el("s"));
-        const d = el("i"); d.style.background = c; motif.append(d);
-    });
-    const id = el("div", "sm-id");
-    const name = el("div", "sm-name", TITLE);
-    name.append(el("span", "sm-ver", `v${VERSION}`));
-    id.append(name);
-    sum.append(motif, id, el("span", "sm-more", "About"));
-    details.append(sum);
-    const body = el("div", "sm-about-body");
-    const links = el("div", "sm-about-links");
-    links.append(link("https://github.com/ukyovfx/ComfyUI-AlphaPrime", "GitHub"));
-    const by = el("p", "sm-by");
-    by.append("By ", el("b", null, "Ukyo Matsuo"), ".");
-    body.append(
-        by,
-        para("SAM3 picks the subject, LTX-2.5 alpha-gen redraws the edge."),
-        para("GPL-3.0. Fork of Comfy Pro Alpha Generator by Rikin Patel."),
-        links,
-    );
-    details.append(body);
-    for (const ev of ["pointerdown", "mousedown"]) details.addEventListener(ev, (e) => e.stopPropagation());  // not a canvas drag
-    return details;
+    const a = el("a", "sm-btn", "AlphaPrime on GitHub");
+    a.href = "https://github.com/ukyovfx/ComfyUI-AlphaPrime"; a.target = "_blank"; a.rel = "noopener";
+    a.addEventListener("pointerdown", (e) => e.stopPropagation());
+    return a;
 }
 
 class Picker {
