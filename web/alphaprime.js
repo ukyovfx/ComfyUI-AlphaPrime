@@ -15,7 +15,7 @@ const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the ren
 const TITLE = "AlphaPrime";
 const VERSION = "0.2.0";
 const ADVANCED = ["quality", "filename_prefix", "format", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
-    "chunk", "overlap", "fast_attention", "seed", "control_after_generate", "erode", "dilate", "near_px",
+    "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
     "native_edges", "edge_colour", "track_backward"];
 const HIDDEN = ["picks", "render"];
@@ -508,13 +508,15 @@ class Picker {
         const chip = el("span", "sm-file warn"); this.fileChip = chip;
         const sel = el("select", "sm-select"); this.presetSel = sel;
         sel.title = "Preset: Fast / Best set the quality; Everyone mattes the whole plate with no pick";
-        for (const [v, t] of [["fast", "Preset: Best"], ["best", "Preset: Prime"]]) {
+        for (const [v, t] of [["fast", "Preset: Fast"], ["best", "Preset: Best"], ["everyone", "Preset: Everyone (no pick)"]]) {
             const o = el("option", null, t); o.value = v; sel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) sel.addEventListener(ev, (e) => e.stopPropagation());
         sel.onchange = () => {
             if (this.w.skip_sam3) this.w.skip_sam3.value = sel.value === "everyone";
-            if (this.w.quality) this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : sel.value === "draft" ? "Draft (preview, 1 LTX pass, no native edges)" : "Fast (v7, 1 LTX pass)";
+            // Everyone: keep the quality as it was (greyed out and unused in that mode)
+            if (sel.value !== "everyone" && this.w.quality)
+                this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
             this.syncQuality();
         };
         preset.append(chip, el("span", "sm-sp"), sel);
@@ -549,6 +551,7 @@ class Picker {
     /** Preset select mirrors the widgets (reopened workflow, or the user changed Quality / skip_sam3 directly). */
     syncPreset() {
         if (!this.presetSel) return;
+        if (this.everyone()) { this.presetSel.value = "everyone"; return; }
         const q = String(this.w.quality?.value ?? "");
         this.presetSel.value = q.startsWith("Best") ? "best" : "fast";
     }
@@ -659,18 +662,22 @@ class Picker {
         input.onchange = async () => {
             const f = input.files?.[0]; if (!f) return;
             if (f.path && this.w.plate_path) {
-                // First frame of a sequence -> #### pattern + detected range.
+                // First frame of a sequence -> #### pattern + detected range. seqinfo reports first = last = 0 for
+                // anything that is not a sequence frame (a video): then the range stays 0/0 (load everything) and
+                // digits in a video's name must NOT become plate_first (it is a 1-based position for videos).
                 try {
                     const info = await (await api.fetchApi(`/alphaprime/seqinfo?path=${encodeURIComponent(f.path)}`)).json();
                     this.w.plate_path.value = info.path;
-                    const sel = parseInt((f.path.match(/(\d+)\.[^.]+$/) || [])[1], 10);
-                    if (this.w.plate_first) this.w.plate_first.value = Number.isFinite(sel) ? sel : info.first;
-                    if (this.w.plate_last) this.w.plate_last.value = info.last;
-                    if (this.w.first_frame) this.w.first_frame.value = (Number.isFinite(sel) ? sel : info.first) || 1;
+                    const isSeq = !!(info.first || info.last);
+                    const sel = isSeq ? parseInt((f.path.match(/(\d+)\.[^.]+$/) || [])[1], 10) : NaN;
+                    const first = Number.isFinite(sel) ? sel : info.first;
+                    if (this.w.plate_first) this.w.plate_first.value = isSeq ? first : 0;
+                    if (this.w.plate_last) this.w.plate_last.value = isSeq ? info.last : 0;
+                    if (this.w.first_frame) this.w.first_frame.value = (isSeq ? first : 0) || 1;
                 } catch { this.w.plate_path.value = f.path; }
                 return this.loadPlate();
             }
-            if (/\d+\.[^.]+$/.test(f.name) && !confirm("This looks like one frame of a sequence.\nBrowse uploads a single file only.\nFor a sequence, cancel and type the #### pattern in the plate field.\n\nContinue with 1 frame?")) return;
+            if (/\.(png|jpe?g|exr|tiff?|webp)$/i.test(f.name) && /\d+\.[^.]+$/.test(f.name) && !confirm("This looks like one frame of a sequence.\nBrowse uploads a single file only.\nFor a sequence, cancel and type the #### pattern in the plate field.\n\nContinue with 1 frame?")) return;
             const fd = new FormData(); fd.append("file", f);
             try {
                 const data = await (await api.fetchApi("/alphaprime/upload", { method: "POST", body: fd })).json();
@@ -1082,7 +1089,8 @@ class Picker {
             }
             others.push(o);
         }
-        return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames };
+        return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames,
+                 span: old.span, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1164,6 +1172,7 @@ class Picker {
         } catch (e) {
             console.warn("[AlphaPrime] part preview failed", e);
             part.warning = `Part preview failed: ${e.message}`;
+            this.writePicks();
             this.render();
         }
     }
