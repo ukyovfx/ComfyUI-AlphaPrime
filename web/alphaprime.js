@@ -63,7 +63,7 @@ const css = `
 .sm-st-line{flex:0 1 40px;min-width:12px;height:0;border-top:1.5px solid ${BRAND.line}}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sm-ov-tl,.sm-ov-tr{position:absolute;top:10px;z-index:2}.sm-ov-tl{left:10px}.sm-ov-tr{right:10px}
-.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
+.sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
 .sm-empty-title{font:700 16px/1.2 ${SANS};color:${BRAND.text}}
 .sm-empty-text{font:12.5px/1.45 ${SANS};color:${BRAND.muted};max-width:46ch}
 .sm-btn.big{--h:38px;padding:0 20px;font-size:13.5px}
@@ -809,6 +809,8 @@ class Picker {
         }
         const linked = this.node.inputs?.find((i) => i.name === "images")?.link != null;
         this.emptyCard.hidden = (plate && now !== "plate") || this.tab === "result";
+        this.emptyCard.classList.toggle("bar", plate && now === "plate");  // loaded: bottom bar, never cover the image
+        this.emptyTitle.textContent = plate && now === "plate" ? "Change plate" : "Drop plate here";
         const hasPath = !!String(this.w.plate_path?.value || "").trim();
         this.emptyText.textContent = linked
             ? "Runs the nodes feeding 'images' and shows the plate here."
