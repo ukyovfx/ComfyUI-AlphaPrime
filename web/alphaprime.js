@@ -19,7 +19,7 @@ import { api } from "../../scripts/api.js";
 const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
-const VERSION = "0.3.1";
+const VERSION = "0.4.0";
 const ADVANCED = ["quality", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
