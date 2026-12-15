@@ -466,6 +466,7 @@ class Picker {
         this.w.picks.value = prev;
         this.picks = this.readPicks();
         this.restoreDetections().then(() => this.render());
+        this.render();  // at once: In/Out and markers come back without waiting for the mask reload
     }
 
     // ------------------------------------------------------------ DOM
@@ -727,10 +728,13 @@ class Picker {
         this.spanBtns = el("div", "sm-span-btns");
         for (const [t, title, fn] of [["In", "Render from this frame (I)", () => this.setSpan("in")],
                                      ["Out", "Render to this frame (O)", () => this.setSpan("out")],
-                                     ["All", "Render the full shot (only resets In/Out; picks and markers stay. Ctrl+Z undoes)", () => this.setSpan(null)]]) {
-            const b = el("button", null, t); b.type = "button"; b.title = title; b.onclick = fn;
+                                     ["All", "Render the full shot (only resets In/Out; picks and markers stay. Undo restores it)", () => this.setSpan(null)],
+                                     ["↶", "Undo the last change to picks, markers or In/Out (Ctrl+Z)", () => this.undo()]]) {
+            const b = el("button", null, t); b.type = "button"; b.title = title;
+            b.onclick = () => { fn(); this.canvas.focus({ preventScroll: true }); };  // focus on the viewer: Ctrl+Z keeps working
             b.addEventListener("pointerdown", (e) => e.stopPropagation());
             this.spanBtns.append(b);
+            if (t === "↶") this.undoBtn = b;
         }
         this.transport = el("div", "sm-span-btns sm-transport");
         this.playBtns = {};
@@ -1094,6 +1098,7 @@ class Picker {
                 this.loadedSrc = this.plateSrc();
                 this.syncQuality();  // native_edges greys out for plates of 1920x1088 or smaller
                 this.picks.view = info;
+                this.pruneKeys();  // reload: no stale keyframe markers (the writePicks below saves it)
                 if (changed) {
                     // New plate: old picks/detections/layers belong to the previous clip — clear them all.
                     this.picks = { cuts: [], adds: [], others: [], view: info, lastOut: this.picks.lastOut };
@@ -1379,6 +1384,7 @@ class Picker {
         this.actions.hidden = !plate || (this.clearBtn.hidden && !onRender);  // no empty row on Plate / bare Subject
         if (onRender) this.syncOutput();
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
+        if (this.undoBtn) this.undoBtn.disabled = !this.undoStack?.length;
     }
 
     // ------------------------------------------------------------ data
@@ -1396,6 +1402,7 @@ class Picker {
         if (!this.info) { this.img = null; this.imgMissing = false; }
         else this.loadedSrc = this.plateSrc();  // else the chip says "ok" for a path that was never loaded
         this.syncQuality();  // reopened workflow: grey native_edges for the saved plate size
+        if (this.pruneKeys()) this.w.picks.value = JSON.stringify(this.picks);  // saved keyframe leftovers (no subject / no plate), no undo step
         if (!this.info) return this.render();
         this.slider.max = this.info.frames - 1;
         await this.restoreDetections();
@@ -1486,6 +1493,18 @@ class Picker {
         this.picks.keys = [...keys].sort((a, b) => a - b);
     }
 
+    /** Drop keyframe leftovers from the saved picks: with no subject (no target) there are no keyframes, and keys outside
+     *  the loaded plate belong to something else. Returns true when picks changed (the caller writes them). */
+    pruneKeys() {
+        const keys = this.picks.keys;
+        if (keys === undefined) return false;
+        const last = this.info ? this.info.frames - 1 : -1;
+        const kept = this.picks.target && Array.isArray(keys) ? keys.filter((f) => Number.isInteger(f) && f >= 0 && f <= last) : [];
+        if (kept.length) { if (kept.length === keys.length) return false; this.picks.keys = kept; }
+        else delete this.picks.keys;
+        return true;
+    }
+
     /** Scrub markers: span range, selection/Find keyframes (green, target ringed), cut/add frames (orange), failed/warning frames (red). */
     updateMarkers() {
         if (!this.markers || !this.info) return;
@@ -1508,7 +1527,8 @@ class Picker {
         // Keyframes: every frame a subject was selected or Found on (dots under the scrubber); the current target's
         // frame is the ringed one. Click = jump there.
         const tf = this.picks.target?.frame;
-        const keys = new Set([...(this.picks.keys || []), ...(tf != null ? [tf] : [])]);
+        // No subject yet = no keyframes: a Find alone (or a saved leftover) shows nothing until a target is selected.
+        const keys = new Set(this.picks.target ? [...(this.picks.keys || []), ...(tf != null ? [tf] : [])] : []);
         for (const f of [...keys].filter((k) => k >= 0 && k <= this.info.frames - 1).sort((a, b) => a - b)) {
             const isT = f === tf;
             const d = el("i", isT ? "key tgt" : "key");
