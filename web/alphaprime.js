@@ -63,15 +63,22 @@ const css = `
 .sm-btn.main{--h:38px;height:var(--h);padding:0 22px;font-size:13.5px}
 .sm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sm-outpanel{display:flex;flex-direction:column;gap:8px;border:1px solid ${BRAND.line};border-radius:8px;padding:10px 12px;background:${BRAND.navy}}
-.sm-outrow{display:flex;align-items:center;gap:8px;min-width:0}
-.sm-outlabel{flex:0 0 64px;font:600 11px/1 ${SANS};color:${BRAND.muted}}
-.sm-outlabel.inline{flex:0 0 auto;margin-left:8px}
-.sm-outrow .sm-select{flex:0 0 auto;min-width:92px}
-.sm-outfoot{display:flex;flex-direction:column;gap:2px;border-top:1px solid ${BRAND.line};padding-top:8px;min-width:0}
+.sm-outrow{display:flex;align-items:center;gap:8px;min-width:0;min-height:30px}
+.sm-outlabel{flex:0 0 72px;font:600 11px/1 ${SANS};color:${BRAND.muted}}
+.sm-outpair{display:flex;align-items:center;gap:8px;min-width:0}
+.sm-outpair .sm-outlabel{flex:0 0 auto}
+.sm-outpair + .sm-outpair{margin-left:12px}
+.sm-outrow .sm-select{flex:0 0 auto;min-width:96px}
+.sm-outfoot{display:flex;flex-direction:column;gap:4px;border-top:1px solid ${BRAND.line};padding-top:8px;min-width:0}
+.sm-pathrow{display:flex;align-items:baseline;gap:8px;min-width:0}
+.sm-pathrow .sm-outlabel{line-height:1.45}
 .sm-actions .sm-btn,.sm-actions .sm-select{--h:34px;height:34px}
 .sm-outbox{flex:1;min-width:0;height:30px;box-sizing:border-box;border:1px solid ${BRAND.line};border-radius:8px;background:${BRAND.navy2}}
 .sm-outbox:focus-within{border-color:${BRAND.amber}}
-.sm-outdir{font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.sm-outbox .sm-input{width:100%;height:100%;box-sizing:border-box;font:11.5px/1 ${MONO}}
+.sm-outdir{flex:1 1 0;min-width:0;font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.sm-outdir.empty{font-family:${SANS};font-style:italic}
+.sm-outdir i{font-style:normal;color:${BRAND.muted}99}
 .sm-outdir b{color:${BRAND.text};font-weight:600}
 .sm-ov-tl,.sm-ov-tr{position:absolute;top:10px;z-index:2}.sm-ov-tl{left:10px}.sm-ov-tr{right:10px}
 .sm-empty.bar{inset:auto 0 0 0;flex-direction:row;padding:10px;background:rgba(10,10,10,.82);border-top:1px solid #333}.sm-empty.bar::before{display:none}.sm-empty.bar .sm-empty-title{font-size:13px}.sm-empty.bar .sm-empty-text{display:none}.sm-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
@@ -155,6 +162,27 @@ const nextPrefix = (p) => {
     const m = /^(.*)_(\d+)$/.exec(p);
     return m ? `${m[1]}_${+m[2] + 1}` : `${p}_2`;
 };
+
+/** Shorten a long path in the MIDDLE (keeps the drive/root and the last folders, which tell shots apart).
+ *  "C:\\a\\b\\c\\d\\shot\\v2" -> "C:\\a\\…\\shot\\v2". The full path stays in the tooltip. */
+function shortPath(p, max = 56) {
+    const s = String(p ?? "");
+    if (s.length <= max) return s;
+    const sep = s.includes("\\") && !s.includes("/") ? "\\" : "/";
+    const parts = s.split(/[\\/]/);
+    const head = parts[0] === "" ? sep + (parts[1] ?? "") : parts[0];  // "/home" or "C:"
+    const rest = parts.slice(parts[0] === "" ? 2 : 1);
+    let tail = [];
+    let len = head.length + 2;  // head + sep + "…"
+    for (let i = rest.length - 1; i >= 0; i--) {
+        if (len + rest[i].length + 1 > max && tail.length) break;
+        tail.unshift(rest[i]); len += rest[i].length + 1;
+    }
+    if (tail.length >= rest.length) return s;
+    let out = `${head}${sep}…${sep}${tail.join(sep)}`;
+    if (out.length > max) out = "…" + out.slice(out.length - max + 1);  // a single huge folder name: clip the front
+    return out;
+}
 
 /** Shortest readable label for a canvas tag: the layer name, hard-clipped (full names live in the layer chips). */
 const shortTag = (s) => (s.length > 14 ? s.slice(0, 13) + "…" : s);
@@ -531,12 +559,19 @@ class Picker {
         const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
         outRow.append(el("span", "sm-outlabel", "Output"), outWrap);
         const fmtRow = el("div", "sm-outrow");
-        fmtRow.append(el("span", "sm-outlabel", "Format"), this.formatSel,
-                      el("span", "sm-outlabel inline", "Resolution"), this.scaleSel);
+        const fmtPair = el("div", "sm-outpair"), scalePair = el("div", "sm-outpair");
+        fmtPair.append(this.formatSel);
+        scalePair.append(el("span", "sm-outlabel", "Resolution"), this.scaleSel);
+        fmtRow.append(el("span", "sm-outlabel", "Format"), fmtPair, scalePair);
+        // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
-        this.lastOut = el("div", "sm-outdir");
+        this.lastOut = el("div", "sm-pathrow");
+        this.lastOutVal = el("div", "sm-outdir");
+        this.lastOut.append(el("span", "sm-outlabel", "Last saved"), this.lastOutVal);
+        const savesRow = el("div", "sm-pathrow");
+        savesRow.append(el("span", "sm-outlabel", "Saves to"), this.outDir);
         const outFoot = el("div", "sm-outfoot");
-        outFoot.append(this.outDir, this.lastOut);
+        outFoot.append(savesRow, this.lastOut);
         this.outPanel = el("div", "sm-outpanel");
         this.outPanel.append(outRow, fmtRow, outFoot);
         this.actions = el("div", "sm-actions");
@@ -554,7 +589,7 @@ class Picker {
                 this.w.quality.value = sel.value === "best" ? "Best (v12, 2 LTX passes)" : "Fast (v7, 1 LTX pass)";
             this.syncQuality();
         };
-        this.actions.append(this.clearBtn, this.newBtn, sel, el("span", "sm-sp"), this.previewBtn, this.runBtn);
+        this.actions.append(this.clearBtn, this.newBtn, el("span", "sm-sp"), sel, this.previewBtn, this.runBtn);
 
         const view = this.view = el("div", "sm-view");
         this.canvas = el("canvas");
@@ -1056,9 +1091,12 @@ class Picker {
         if (this.scaleSel && this.scaleSel.value !== scale) this.scaleSel.value = scale;
         const ext = fmt.startsWith("exr") ? "exr" : "png";
         const show = (folder) => {
-            const text = prefix ? `Saves to: ${folder}  (alpha_#####.${ext}${scale === "half" ? ", half size" : ""})`
-                                : "Saves to: — type an output folder above (e.g. alphaprime/shot)";
-            if (this.outDir.textContent !== text) { this.outDir.textContent = text; this.outDir.title = text; }
+            const tail = `alpha_#####.${ext}${scale === "half" ? " · half size" : ""}`;
+            const text = prefix ? `${shortPath(folder)}  (${tail})` : "type an output folder above (e.g. alphaprime/shot)";
+            const full = prefix ? `${folder}\n${tail}` : text;
+            this.outDir.classList.toggle("empty", !prefix);
+            if (this.outDir.textContent !== text) this.outDir.textContent = text;
+            this.outDir.title = full;
         };
         show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
         if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
@@ -1076,9 +1114,10 @@ class Picker {
         const last = this.picks.lastOut;
         this.lastOut.hidden = !last?.dir;
         if (last?.dir) {
-            const text = `Last saved: ${last.dir}` +
-                (last.format ? `  (${last.format}${last.frames ? `, frames ${last.first}–${last.first + last.frames - 1}` : ""})` : "");
-            if (this.lastOut.textContent !== text) { this.lastOut.textContent = text; this.lastOut.title = text; }
+            const info = last.format ? `  (${last.format}${last.frames ? ` · frames ${last.first}–${last.first + last.frames - 1}` : ""})` : "";
+            const text = shortPath(last.dir) + info;
+            if (this.lastOutVal.textContent !== text) this.lastOutVal.textContent = text;
+            this.lastOutVal.title = last.dir + info;
         }
     }
 
