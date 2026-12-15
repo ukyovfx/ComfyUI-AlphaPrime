@@ -193,6 +193,8 @@ const cleanStem = (s) => String(s ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "_")
 /** Frame-number padding as the server clamps it (internal._digits): 1..8, default 5. */
 const cleanDigits = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(1, Math.min(8, v)) : 5; };
 const DIGIT_CHOICES = [3, 4, 5, 6, 7, 8];
+/** Frame-digits option text with a real example: 4 -> "4 digits (1001)", 5 -> "5 digits (01001)". */
+const digitLabel = (n) => `${n} digits (${String(1001).padStart(n, "0")})`;
 
 /** Shortest readable label for a canvas tag: the layer name, hard-clipped (full names live in the layer chips). */
 const shortTag = (s) => (s.length > 14 ? s.slice(0, 13) + "…" : s);
@@ -560,9 +562,10 @@ class Picker {
         for (const ev of ["pointerdown", "mousedown"]) this.formatSel.addEventListener(ev, (e) => e.stopPropagation());
         this.formatSel.onchange = () => { if (this.w.format) this.w.format.value = this.formatSel.value; this.syncOutput(); };
         this.scaleSel = el("select", "sm-select");
-        this.scaleSel.title = "Output resolution: 原寸 = plate size · 半分 = half width/height";
+        this.scaleSel.title = "Output resolution: Full size = plate size · Half size = half width and height";
+        this.scaleSel.style.flexBasis = this.scaleSel.style.width = "176px";  // room for "Full size 1920×1080"
         this.scaleOpts = {};
-        for (const [v, t] of [["native", "原寸"], ["half", "半分"]]) {
+        for (const [v, t] of [["native", "Full size"], ["half", "Half size"]]) {
             const o = el("option", null, t); o.value = v; this.scaleSel.append(o); this.scaleOpts[v] = o;
         }
         for (const ev of ["pointerdown", "mousedown"]) this.scaleSel.addEventListener(ev, (e) => e.stopPropagation());
@@ -596,13 +599,16 @@ class Picker {
         const stemWrap = el("div", "sm-outbox"); stemWrap.append(this.stemBox);
         this.digitsSel = el("select", "sm-select");
         this.digitsSel.title = "Frame number padding: 4 digits = alpha_1001.exr, 5 digits = alpha_01001.exr";
+        this.digitsSel.style.flexBasis = this.digitsSel.style.width = "168px";  // room for "5 digits (01001)"
         for (const n of DIGIT_CHOICES) {
-            const o = el("option", null, `${n} digits`); o.value = String(n); this.digitsSel.append(o);
+            const o = el("option", null, digitLabel(n)); o.value = String(n); this.digitsSel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) this.digitsSel.addEventListener(ev, (e) => e.stopPropagation());
         this.digitsSel.onchange = () => { if (this.w.frame_digits) this.w.frame_digits.value = cleanDigits(this.digitsSel.value); this.syncOutput(); };
         const nameRow = el("div", "sm-outrow");
-        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap, this.digitsSel);
+        const digitsPair = el("div", "sm-outpair");
+        digitsPair.append(el("span", "sm-outlabel", "Frame digits"), this.digitsSel);
+        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap, digitsPair);
         // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-pathrow");
@@ -1163,10 +1169,10 @@ class Picker {
         const scale = String(this.w.output_scale?.value ?? "native");
         if (this.scaleSel && this.scaleSel.value !== scale) this.scaleSel.value = scale;
         const ext = fmt.startsWith("exr") ? "exr" : "png";
-        // Resolution labels carry the real size once the plate is loaded (半分 = floor(w/2) x floor(h/2), as the node does).
+        // Resolution labels carry the real size once the plate is loaded (Half size = floor(w/2) x floor(h/2), as the node does).
         const iw = this.info?.width, ih = this.info?.height;
         const dims = (d) => (iw && ih ? ` ${Math.max(1, Math.floor(iw / d))}×${Math.max(1, Math.floor(ih / d))}` : "");
-        for (const [v, name, d] of [["native", "原寸", 1], ["half", "半分", 2]]) {
+        for (const [v, name, d] of [["native", "Full size", 1], ["half", "Half size", 2]]) {
             const t = name + dims(d);
             if (this.scaleOpts[v].textContent !== t) this.scaleOpts[v].textContent = t;
         }
@@ -1175,7 +1181,7 @@ class Picker {
         const digits = cleanDigits(this.w.frame_digits?.value);
         if (document.activeElement !== this.stemBox) this.stemBox.value = this.w.file_prefix?.value ?? "alpha";
         if (![...this.digitsSel.options].some((o) => o.value === String(digits))) {  // a value set outside the picker (1, 2)
-            const o = el("option", null, `${digits} digits`); o.value = String(digits); this.digitsSel.append(o);
+            const o = el("option", null, digitLabel(digits)); o.value = String(digits); this.digitsSel.append(o);
             [...this.digitsSel.options].sort((a, b) => +a.value - +b.value).forEach((x) => this.digitsSel.append(x));
         }
         if (this.digitsSel.value !== String(digits)) this.digitsSel.value = String(digits);
@@ -1213,7 +1219,7 @@ class Picker {
             // the In point when a span is set, else the plate's first frame.
             const ex = Math.max(0, this.num(this.picks.span?.in ?? 0) || 0);
             const name = `${stem}_${String(ex).padStart(digits, "0")}.${ext}`;
-            setPath(this.outDir, folder, `${name}${scale === "half" ? " · 半分" : ""}`);
+            setPath(this.outDir, folder, `${name}${scale === "half" ? " · Half size" : ""}`);
         };
         show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
         if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
