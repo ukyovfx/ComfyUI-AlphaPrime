@@ -61,7 +61,7 @@ def test_file_name_stem_and_digits():
     assert stem("../x/y") == "_x_y"
     assert "/" not in stem("a/b") and "\\" not in stem("a\\b")
     assert len(stem("x" * 200)) == 64
-    assert digits(4) == 4 and digits(0) == 1 and digits(99) == 8 and digits("x") == 5 and digits(None) == 5
+    assert digits(4) == 4 and digits(0) == 1 and digits(99) == 8 and digits("x") == 4 and digits(None) == 4
 
 
 def test_file_name_widgets_wired_both_sides():
@@ -81,6 +81,25 @@ def test_hash_pattern_name_box():
     assert "const DEFAULT_DIGITS = 4;" in js
     assert re.search(r'io\.Int\.Input\("frame_digits", default=4,', node_py)
     assert "frame_digits=4):" in node_py
+
+
+def test_start_frame_box_wired_both_sides():
+    """Start frame box = the node's first_frame widget: default 1001 on both sides, shown in the Render panel (not Advanced)."""
+    assert "const DEFAULT_START = 1001;" in js
+    assert re.search(r'io\.Int\.Input\("first_frame", default=1001,', node_py)
+    assert "fps=24.0, first_frame=1001," in node_py
+    advanced = re.search(r'const ADVANCED = \[(.*?)\];', js, re.S).group(1)
+    assert '"first_frame"' not in advanced, "first_frame is the Start frame box now, not an Advanced widget"
+    assert "this.startBox" in js and "hideWidget(this.w.first_frame)" in js
+
+
+def test_screens_show_only_their_own_items():
+    """Plate / Subject / Render: the Output panel, preset, Preview, Render, QC and the Pick/Result tabs are Render-only."""
+    body = re.search(r"const onRender = mode === \"render\";(.*?)this\.previewBtn\.disabled", js, re.S).group(1)
+    for item in ("tabs", "qc", "outPanel", "newBtn"):
+        assert re.search(rf"this\.{item}\.hidden = [^;]*onRender", body), f"{item} must be hidden outside the Render screen"
+    assert "this.presetSel.hidden = this.previewBtn.hidden = this.runBtn.hidden = !onRender" in body
+    assert 'this.layers.hidden = mode !== "subject"' in body
 
 
 def test_picks_keys_written_by_js():

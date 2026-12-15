@@ -931,14 +931,14 @@ def _stem(name):
 
 
 def _digits(n):
-    """Frame-number padding, clamped to 1..8 (a bad value falls back to the default 5)."""
+    """Frame-number padding, clamped to 1..8 (a bad value falls back to the default 4: alpha_1001.exr)."""
     try:
         return max(1, min(8, int(n)))
     except (TypeError, ValueError):
-        return 5
+        return 4
 
 
-def _save(alpha, prefix, fmt, first_frame, stem="alpha", digits=5):
+def _save(alpha, prefix, fmt, first_frame, stem="alpha", digits=4):
     import cv2
 
     exr = str(fmt).startswith("exr")  # legacy "exr" = half-float, as before the 16/32 split
@@ -958,7 +958,7 @@ def _save(alpha, prefix, fmt, first_frame, stem="alpha", digits=5):
     return out_dir
 
 
-def _save_rgba(F, a, out_dir, fmt, frame, digits=5):
+def _save_rgba(F, a, out_dir, fmt, frame, digits=4):
     """v15: one frame of the clean colour. EXR: half (exr16) or float (exr32), scene-linear, premultiplied. PNG: 16-bit sRGB, straight
     alpha (the PNG convention). F: [H,W,3] linear; a: [H,W]."""
     import cv2
@@ -1033,7 +1033,7 @@ class Final(io.ComfyNode):
             io.Mask.Input("cuts", optional=True),
             io.Combo.Input("output_scale", options=["native", "half"], default="native", optional=True),
             io.String.Input("file_prefix", default="alpha", optional=True),
-            io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True),
+            io.Int.Input("frame_digits", default=4, min=1, max=8, optional=True),
         ], [io.Mask.Output("alpha"), io.Image.Output("comp"), io.String.Output("info")], output_node=True)
 
     @classmethod
@@ -1042,7 +1042,7 @@ class Final(io.ComfyNode):
                 hair_guide=False, hair_radius=4, occluder_reach=20, limb_cap=90, front_smoothing=3,
                 native_plate=None, native_start=0, tiles=None, coverage=None, tile_count=0, everyone=False,
                 selection_cap=80, stabilize_radius=2, cuts=None, output_scale="native",
-                file_prefix="alpha", frame_digits=5):
+                file_prefix="alpha", frame_digits=4):
         p = _rgb8(plate)
         L, S, R, O = _h(ltx), _h(selection), _h(refined), _h(others)
         I = _h(ltx_isolated) if ltx_isolated is not None else None
@@ -1152,12 +1152,12 @@ class EdgeColour(io.ComfyNode):
             io.Combo.Input("format", options=FORMATS), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("comp", default=True),
             io.Image.Input("clean_plate", optional=True), io.Mask.Input("others", optional=True),
-            io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True),
+            io.Int.Input("frame_digits", default=4, min=1, max=8, optional=True),
         ], [io.Image.Output("comp")], output_node=True)
 
     @classmethod
     def execute(cls, images, start, alpha, info, mode, filename_prefix, format, first_frame, comp=True,
-                clean_plate=None, others=None, frame_digits=5):
+                clean_plate=None, others=None, frame_digits=4):
         A = _h(alpha)
         n, H, W = A.shape
         P = _h(images)[start:start + n]

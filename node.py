@@ -231,8 +231,10 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "can come out softer.")),
                 io.Float.Input("fps", default=24.0, min=1.0, max=240.0, step=0.001,
                                tooltip="Plate frame rate (connect Get Video Components / Load Plate Sequence fps)"),
-                io.Int.Input("first_frame", default=1, min=0, max=10**7,
-                             tooltip="Frame number of the first image (1001 for VFX plates): output files use it"),
+                io.Int.Input("first_frame", default=1001, min=0, max=10**7, display_name="start frame",
+                             tooltip="Frame number of the plate's first image (default 1001, the VFX convention): the saved "
+                                     "files are numbered from it, e.g. alpha_1001.exr. A span render keeps the plate's "
+                                     "numbering. Set in the picker's Render screen (Start frame)."),
                 io.Combo.Input("quality", options=QUALITY, default=QUALITY[0]),
                 io.Combo.Input("render", options=RENDER, default=RENDER[0],
                                tooltip="preview chunk = first 49 frames from the pick frame"),
@@ -396,7 +398,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
         return True
 
     @classmethod
-    def execute(cls, images=None, fps=24.0, first_frame=1, quality=QUALITY[0], render=RENDER[0], picks="{}", filename_prefix="alphaprime/shot", format="png16", ltx_model=None, alpha_lora=None, text_encoder=BUILTIN,
+    def execute(cls, images=None, fps=24.0, first_frame=1001, quality=QUALITY[0], render=RENDER[0], picks="{}", filename_prefix="alphaprime/shot", format="png16", ltx_model=None, alpha_lora=None, text_encoder=BUILTIN,
                 video_vae=None, audio_vae=None, vitmatte="auto-download", chunk=49, overlap=9, seed=42, erode=10, dilate=15, near_px=15, stabilize_radius=2,
                 sam3_threshold=0.3, fast_attention=True, ltx_steps=LTX_STEPS[0], overlap_mode=False, hair_guide=False,
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,

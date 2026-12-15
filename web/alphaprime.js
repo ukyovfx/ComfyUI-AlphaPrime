@@ -3,9 +3,9 @@
  *
  * Three screens, one viewer: 1 Plate (load/drop the plate), 2 Subject (pick/cut/add), 3 Render (result).
  * The viewer is the panel: it flexes to fill the node, the plate letterboxes inside it, and everything else is
- * one header row, one state line, a scrubber and an action row. Output settings (folder, format, save location)
- * and Preview/Render are visible on every screen; the Pick/Result tabs (and result playback) are reachable
- * from every screen once something has rendered.
+ * one header row, one state line, a scrubber and an action row. Each screen shows only its own items: Plate = the
+ * plate bar, Subject = Find / layers / Clear picks, Render = output settings, Preview / Render, QC and the
+ * Pick/Result tabs.
  *
  * Picker: scrub the plate, type what to find ("person", "dog, bike"...), Find (SAM3 text detection on this
  * frame, capped at MAX_DETECTIONS matches), click a subject = target (other detections near it are excluded automatically),
@@ -20,7 +20,7 @@ const NODE = "AlphaPrimeGenerator";
 const LEGACY = "SelectiveMatte";  // old node id: workflows saved before the rename
 const TITLE = "AlphaPrime";
 const VERSION = "0.3.1";
-const ADVANCED = ["quality", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "first_frame", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
+const ADVANCED = ["quality", "ltx_steps", "skip_sam3", "proxy_scale", "fps", "plate_first", "plate_last", "ltx_model", "alpha_lora", "clean_plate_lora", "text_encoder", "video_vae", "audio_vae", "vitmatte",
     "chunk", "overlap", "fast_attention", "seed", "erode", "dilate", "near_px",
     "stabilize_radius", "sam3_threshold", "overlap_mode", "v13_depth", "hair_guide", "hair_radius",
     "native_edges", "edge_colour", "track_backward", "selection_cap"];
@@ -68,6 +68,8 @@ const css = `
 .sm-outpair{display:flex;align-items:center;gap:8px;min-width:0}
 .sm-outpair .sm-outlabel{flex:0 0 auto}
 .sm-outpair + .sm-outpair{margin-left:16px}
+.sm-outrow>.sm-outpair{flex:0 0 auto}
+.sm-outpair .sm-outbox.sm-startbox{flex:0 0 84px}
 .sm-outrow .sm-select{flex:0 0 112px;width:112px}
 .sm-outrow .sm-btn{flex:0 0 auto}
 .sm-outfoot{display:flex;flex-direction:column;gap:4px;border-top:1px solid ${BRAND.line};padding-top:8px;min-width:0}
@@ -190,9 +192,12 @@ function shortPath(p, max = 56) {
 
 /** File-name stem as the server will store it (internal._stem): letters, digits . _ - only, never empty. */
 const cleanStem = (s) => String(s ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+|\.+$/g, "").slice(0, 64) || "alpha";
-/** Frame-number padding as the server clamps it (internal._digits): 1..8, default 5. */
-const cleanDigits = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(1, Math.min(8, v)) : 5; };
 const DEFAULT_DIGITS = 4;
+const DEFAULT_START = 1001;  // first frame number of the saved files (VFX plates start at 1001)
+/** Frame-number padding as the server clamps it (internal._digits): 1..8, default 4. */
+const cleanDigits = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(1, Math.min(8, v)) : DEFAULT_DIGITS; };
+/** Start frame as the node takes it (first_frame: 0..10^7); anything else falls back to 1001. */
+const cleanStart = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(0, Math.min(10 ** 7, v)) : DEFAULT_START; };
 /** File name box text -> {stem, digits}. "alpha_####" = stem alpha, 4 digits (digits = number of trailing #, 1..8).
  *  No # at all keeps `fallback` digits. The "_" before the #s is the node's own separator, so it is not part of the stem. */
 function parseName(text, fallback = DEFAULT_DIGITS) {
@@ -613,8 +618,31 @@ class Picker {
             this.syncOutput();
         });
         const stemWrap = el("div", "sm-outbox"); stemWrap.append(this.stemBox);
+        // Start frame: the number of the plate's first frame in the file names (node widget first_frame, default 1001).
+        // A render of a span keeps the plate's numbering (In frame 20 of a 1001 start -> alpha_1021).
+        this.startBox = el("input", "sm-input");
+        this.startBox.inputMode = "numeric";
+        this.startBox.maxLength = 8;
+        this.startBox.placeholder = String(DEFAULT_START);
+        this.startBox.title = "Start frame: the frame number of the plate's first frame in the file names " +
+            `(${DEFAULT_START} = alpha_${DEFAULT_START}.exr for the first frame). A sequence plate uses its own first frame.`;
+        this.startBox.value = String(cleanStart(this.w.first_frame?.value));
+        for (const ev of ["keydown", "keyup", "keypress"]) this.startBox.addEventListener(ev, (e) => e.stopPropagation());
+        this.startBox.addEventListener("input", () => {  // digits only; the picks are written on change (one undo step)
+            const t = this.startBox.value.trim();
+            if (/^\d{1,8}$/.test(t)) this.setStart(cleanStart(t));
+        });
+        this.startBox.addEventListener("change", () => {
+            this.setStart(cleanStart(this.startBox.value.trim() === "" ? this.w.first_frame?.value : this.startBox.value));
+            this.startBox.value = String(cleanStart(this.w.first_frame?.value));
+            this.writePicks();
+            this.render();
+        });
+        const startWrap = el("div", "sm-outbox sm-startbox"); startWrap.append(this.startBox);
+        const startPair = el("div", "sm-outpair");
+        startPair.append(el("span", "sm-outlabel", "Start frame"), startWrap);
         const nameRow = el("div", "sm-outrow");
-        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap);
+        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap, startPair);
         // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-pathrow");
@@ -731,6 +759,7 @@ class Picker {
         hideWidget(this.w.output_scale);  // shown as the resolution select next to that
         hideWidget(this.w.file_prefix);  // shown as the File name box
         hideWidget(this.w.frame_digits);  // the number of # in the File name box
+        hideWidget(this.w.first_frame);  // shown as the Start frame box
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -857,7 +886,22 @@ class Picker {
     }
 
     /** Plate frame number of index i (first_frame, e.g. 1001 for VFX plates). */
-    num(i) { return (this.info?.first_frame ?? this.w.first_frame?.value ?? 1) + i; }
+    num(i) { return (this.info?.first_frame ?? this.w.first_frame?.value ?? DEFAULT_START) + i; }
+
+    /** Start frame box -> first_frame widget. The loaded plate's info carries the same number (frame labels, result
+     *  offsets), so it follows, or the labels and the saved file names would disagree. */
+    setStart(n) {
+        if (this.w.first_frame) this.w.first_frame.value = n;
+        if (this.info) this.info.first_frame = n;
+        this.node.setDirtyCanvas?.(true, true);
+        this.updateFrameLabel();
+        this.updateRunTitle();
+        this.syncOutput();
+    }
+
+    updateFrameLabel() {
+        if (this.frameLabel && this.info) this.frameLabel.textContent = `frame ${this.num(this.frame)}  (${this.frame + 1} / ${this.info.frames})`;
+    }
 
     /** API prompt of everything feeding our `images` (and first_frame) input, plus that link. */
     async upstream() {
@@ -923,7 +967,7 @@ class Picker {
                 last = info.last;
             }
         } catch { /* route missing (restart ComfyUI): use the path as given, whole file */ }
-        set("plate_path", p); set("plate_first", first); set("plate_last", last); set("first_frame", first || 1);
+        set("plate_path", p); set("plate_first", first); set("plate_last", last); set("first_frame", first || DEFAULT_START);
         // Picking a file IS the load: no separate "Load plate" press after Browse/drop.
         // queue=true so a load still running for the previous plate cannot swallow this one.
         return this.loadPlate(false, true);
@@ -1188,8 +1232,10 @@ class Picker {
         if (document.activeElement !== this.stemBox) this.stemBox.value = formatName(stem, digits);
         // Old node definition (ComfyUI not restarted after the update): the widgets do not exist, so say so
         // instead of letting typed values vanish.
+        if (document.activeElement !== this.startBox) this.startBox.value = String(cleanStart(this.w.first_frame?.value));
         const nameOk = !!(this.w.file_prefix && this.w.frame_digits);
         this.stemBox.disabled = !nameOk;
+        this.startBox.disabled = !this.w.first_frame;
         if (!nameOk) this.stemBox.title = "File name settings need a ComfyUI restart (the node was updated)";
         // Path = middle-shortened to the width that is free (panel width minus label column and the fixed tail);
         // the tail (file pattern / format) never gets clipped. The full path is the tooltip.
@@ -1217,8 +1263,8 @@ class Picker {
                 return;
             }
             // Real file name: <prefix>_<frame, padded>.<ext>, numbered from the first rendered frame (internal._save):
-            // the In point when a span is set, else the plate's first frame.
-            const ex = Math.max(0, this.num(this.picks.span?.in ?? 0) || 0);
+            // the Start frame number + the In point when a span is set, else the Start frame itself.
+            const ex = Math.max(0, cleanStart(this.w.first_frame?.value) + (this.picks.span?.in ?? 0));
             const name = `${stem}_${String(ex).padStart(digits, "0")}.${ext}`;
             setPath(this.outDir, folder, `${name}${scale === "half" ? " · Half size" : ""}`);
         };
@@ -1250,8 +1296,8 @@ class Picker {
         this.render();
     }
 
-    /** Stepper modes: Plate=load, Subject=pick/cut, Render=result. Output/Preview/Render and the
-     *  Pick/Result tabs are shown by syncUI on every screen; the mode only swaps the pick tools. */
+    /** Stepper modes: Plate=load, Subject=pick/cut, Render=output settings + render + result.
+     *  syncUI shows each screen's own items only (see the list inside). */
     syncUI() {
         // info alone means a plate is loaded: this.img is only the temp proxy preview, which is gone after a
         // ComfyUI restart (seek fails) while info/picks survive in the workflow. Gating on img made a loaded
@@ -1292,21 +1338,23 @@ class Picker {
             : "Drop a video or image here, click the plate name above to Browse, or connect a video to the 'images' input.";
         this.hint.hidden = !this.emptyCard.hidden;
         this.findEl.hidden = !plate || this.tab !== "pick" || mode !== "subject";
-        this.tabs.hidden = !result;  // Pick/Result tabs on every screen: the result stays reachable for playback
+        // Each screen shows only its own items (nothing from the other two):
+        //   Plate   = plate chip + the Change plate bar
+        //   Subject = Find, layer chips, scrubber + In/Out/All, Clear picks
+        //   Render  = Pick/Result tabs, scrubber, QC badges, Output panel, preset, Preview, Render, New subject
+        const onRender = mode === "render";
+        this.tabs.hidden = !(result && onRender);
         for (const t of this.tabs.children) t.classList.toggle("on", t.dataset.k === this.tab);
         this.reloadBtn.hidden = !this.info;
         this.scrub.hidden = !this.info || mode === "plate";
         this.layers.hidden = mode !== "subject";
-        this.qc.hidden = !result;  // the QC badges describe the last result: they show with it, not behind Advanced
-        this.actions.hidden = !plate;
-        // Output settings (folder, format, save location) and Preview/Render are always visible, on every
-        // screen: picking and output are one flow, not a mode switch. Clear picks stays a Subject tool.
-        this.previewBtn.hidden = this.runBtn.hidden = false;
-        this.outPanel.hidden = false;
-        this.syncOutput();
-        if (this.presetSel) this.presetSel.hidden = false;
+        this.qc.hidden = !(result && onRender);  // the QC badges describe the last result: they show with it
+        this.outPanel.hidden = !onRender;
+        this.presetSel.hidden = this.previewBtn.hidden = this.runBtn.hidden = !onRender;
+        this.newBtn.hidden = !(result && onRender);  // once a subject has rendered
         this.clearBtn.hidden = mode !== "subject" || (!subject && !this.picks.cuts.length && !this.picks.adds.length);
-        this.newBtn.hidden = !result;  // once a subject has rendered
+        this.actions.hidden = !plate || (this.clearBtn.hidden && !onRender);  // no empty row on Plate / bare Subject
+        if (onRender) this.syncOutput();
         this.previewBtn.disabled = this.runBtn.disabled = !subject;
     }
 
@@ -1374,7 +1422,7 @@ class Picker {
         this.hoverMarker = null;  // marker indices are per-frame; a stale hover must not light another frame's marker
         this.slider.value = this.frame;
         this.updateMarkers();
-        this.frameLabel.textContent = `frame ${this.num(this.frame)}  (${this.frame + 1} / ${this.info.frames})`;
+        this.updateFrameLabel();
         if (this.tab === "pick") {
             const want = this.frame;
             try {
