@@ -6,6 +6,8 @@ Every stage is its own cached node: switching Fast/Best or re-running a preview 
 import json
 import os
 
+os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")  # before OpenCV's first image use (also set in _video)
+
 import cv2
 import numpy as np
 import torch
@@ -929,6 +931,57 @@ def _exr_type(cv2, fmt):
     return cv2.IMWRITE_EXR_TYPE_FLOAT if fmt == "exr32" else cv2.IMWRITE_EXR_TYPE_HALF
 
 
+def _write_exr_py(path, arr, half):
+    """Dependency-free scanline EXR writer (uncompressed). The fallback for when OpenCV has no EXR writer: OpenCV
+    registers its EXR codec once, at its first image read/write, and only if OPENCV_IO_ENABLE_OPENEXR was already set
+    then; after that imwrite fails with 'could not find a writer for the specified extension' whatever the path is.
+    arr: [H,W] (one channel 'Y', like OpenCV) or [H,W,3|4] in BGR(A) order (OpenCV's, written as B,G,R,A channels)."""
+    import struct
+
+    a = np.asarray(arr, np.float32)
+    if a.ndim == 2:
+        pairs = [("Y", a)]
+    else:
+        pairs = sorted(((n, a[..., i]) for i, n in enumerate({3: "BGR", 4: "BGRA"}[a.shape[2]])), key=lambda x: x[0])
+    h, w = a.shape[:2]
+    dt = np.dtype("<f2") if half else np.dtype("<f4")
+
+    def attr(name, typ, val):
+        return name.encode() + b"\0" + typ.encode() + b"\0" + struct.pack("<i", len(val)) + val
+
+    chlist = b"".join(n.encode() + b"\0" + struct.pack("<iBxxxii", 1 if half else 2, 0, 1, 1) for n, _ in pairs) + b"\0"
+    box = struct.pack("<iiii", 0, 0, w - 1, h - 1)
+    head = (b"\x76\x2f\x31\x01" + struct.pack("<i", 2)
+            + attr("channels", "chlist", chlist) + attr("compression", "compression", b"\0")
+            + attr("dataWindow", "box2i", box) + attr("displayWindow", "box2i", box)
+            + attr("lineOrder", "lineOrder", b"\0") + attr("pixelAspectRatio", "float", struct.pack("<f", 1.0))
+            + attr("screenWindowCenter", "v2f", struct.pack("<ff", 0.0, 0.0))
+            + attr("screenWindowWidth", "float", struct.pack("<f", 1.0)) + b"\0")
+    rows = np.ascontiguousarray(np.stack([c.astype(dt) for _, c in pairs], axis=1)).reshape(h, -1)  # [H, C*W]
+    row_bytes = rows.shape[1] * dt.itemsize
+    first = len(head) + 8 * h
+    offsets = first + np.arange(h, dtype="<u8") * (8 + row_bytes)
+    with open(path, "wb") as f:
+        f.write(head)
+        f.write(offsets.tobytes())
+        for y in range(h):
+            f.write(struct.pack("<ii", y, row_bytes))
+            f.write(rows[y].tobytes())
+
+
+def _write_exr(path, arr, fmt):
+    """One EXR frame: OpenCV first, the built-in writer when OpenCV cannot (see _write_exr_py)."""
+    import cv2
+
+    try:
+        ok = bool(cv2.imwrite(path, arr, [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
+                                          cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP]))
+    except cv2.error:  # newer OpenCV raises instead of returning False
+        ok = False
+    if not ok or not os.path.isfile(path):
+        _write_exr_py(path, arr, fmt != "exr32")  # exr16 and legacy "exr" are half, as _exr_type
+
+
 def _stem(name):
     """File-name prefix typed in the picker -> a safe stem: letters, digits, '.', '_' and '-' only (no folders, no
     '..'); empty -> 'alpha'. The folder is chosen by filename_prefix, never by this."""
@@ -955,13 +1008,9 @@ def _save(alpha, prefix, fmt, first_frame, stem="alpha", digits=4):
         a = E._f32(a)  # v14 native frames are float16: 65535 overflows it
         path = os.path.join(out_dir, f"{stem}_{first_frame + i:0{digits}d}.{'exr' if exr else 'png'}")
         if exr:
-            ok = cv2.imwrite(path, a.astype(np.float32), [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
-                                                         cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP])
-        else:
-            ok = cv2.imwrite(path, (np.clip(a, 0, 1) * 65535).round().astype(np.uint16))
-        if not ok:
-            raise RuntimeError(f"could not write {path}" + (" (OpenCV EXR disabled: start ComfyUI with "
-                                                             "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if exr else ""))
+            _write_exr(path, a.astype(np.float32), fmt)
+        elif not cv2.imwrite(path, (np.clip(a, 0, 1) * 65535).round().astype(np.uint16)):
+            raise RuntimeError(f"could not write {path}")
     return out_dir
 
 
@@ -974,15 +1023,12 @@ def _save_rgba(F, a, out_dir, fmt, frame, digits=4):
     exr = str(fmt).startswith("exr")  # legacy "exr" = half-float
     path = os.path.join(out_dir, f"rgba_{frame:0{_digits(digits)}d}.{'exr' if exr else 'png'}")
     if exr:
-        rgba =np.dstack([np.clip(F, 0, 1) * a[..., None], a])[..., [2, 1, 0, 3]].astype(np.float32)
-        ok = cv2.imwrite(path, rgba, [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
-                                      cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP])
+        rgba = np.dstack([np.clip(F, 0, 1) * a[..., None], a])[..., [2, 1, 0, 3]].astype(np.float32)
+        _write_exr(path, rgba, fmt)
     else:
         rgba = np.dstack([E.linear_to_srgb(F), np.clip(a, 0, 1)])[..., [2, 1, 0, 3]]
-        ok = cv2.imwrite(path, (rgba * 65535).round().astype(np.uint16))
-    if not ok:
-        raise RuntimeError(f"could not write {path}" + (" (OpenCV EXR disabled: start ComfyUI with "
-                                                         "OPENCV_IO_ENABLE_OPENEXR=1 or use png16)" if exr else ""))
+        if not cv2.imwrite(path, (rgba * 65535).round().astype(np.uint16)):
+            raise RuntimeError(f"could not write {path}")
 
 
 def _previews(plate, alpha, every, clean=None):

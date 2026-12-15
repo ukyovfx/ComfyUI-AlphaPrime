@@ -76,6 +76,79 @@ def test_output_folder_absolute_or_relative():
         assert folder_for(out_base, "../escape") == ""
 
 
+def _read_exr(path):
+    """Minimal reader for the uncompressed scanline EXR that _write_exr_py writes: {channel: [H,W] float32}."""
+    import struct
+    import numpy as np
+    b = open(path, "rb").read()
+    assert b[:4] == b"\x76\x2f\x31\x01", "not an EXR"
+    pos, attrs = 8, {}
+    while b[pos] != 0:
+        end = b.index(b"\0", pos); name = b[pos:end].decode(); pos = end + 1
+        end = b.index(b"\0", pos); pos = end + 1
+        size = struct.unpack_from("<i", b, pos)[0]; pos += 4
+        attrs[name] = b[pos:pos + size]; pos += size
+    pos += 1
+    xmin, ymin, xmax, ymax = struct.unpack("<iiii", attrs["dataWindow"])
+    w, h = xmax - xmin + 1, ymax - ymin + 1
+    chans, p = [], 0
+    while attrs["channels"][p] != 0:
+        end = attrs["channels"].index(b"\0", p); name = attrs["channels"][p:end].decode()
+        ptype = struct.unpack_from("<i", attrs["channels"], end + 1)[0]
+        chans.append((name, ptype)); p = end + 1 + 16
+    dts = {1: np.dtype("<f2"), 2: np.dtype("<f4")}
+    offsets = np.frombuffer(b, "<u8", h, pos)
+    out = {n: np.empty((h, w), np.float32) for n, _ in chans}
+    for y in range(h):
+        o = int(offsets[y])
+        assert struct.unpack_from("<i", b, o)[0] == y
+        o += 8
+        for n, t in chans:
+            dt = dts[t]
+            out[n][y] = np.frombuffer(b, dt, w, o); o += w * dt.itemsize
+    return out
+
+
+def test_exr_fallback_writer_roundtrip():
+    """Render failed with 'cv2.imwrite could not find a writer for the specified extension' when OpenCV had no EXR
+    codec. _write_exr_py (the fallback) is measured here: write real files, read them back, compare the pixels."""
+    import os, tempfile
+    import pytest
+    np = pytest.importorskip("numpy")
+    (write,) = _load_fns(py, ["_write_exr_py"], {"np": np})
+    rng = np.random.default_rng(0)
+    alpha = rng.random((6, 9)).astype(np.float32)
+    bgra = rng.random((5, 7, 4)).astype(np.float32)
+    with tempfile.TemporaryDirectory() as tmp:
+        for half in (False, True):
+            tol = 1e-3 if half else 0.0
+            p = os.path.join(tmp, f"alpha_1001_{int(half)}.exr")
+            write(p, alpha, half)
+            got = _read_exr(p)
+            assert list(got) == ["Y"] and np.abs(got["Y"] - alpha).max() <= tol
+            p = os.path.join(tmp, f"rgba_1001_{int(half)}.exr")
+            write(p, bgra, half)
+            got = _read_exr(p)
+            assert list(got) == ["A", "B", "G", "R"], "channels must be sorted A,B,G,R"
+            for name, i in (("B", 0), ("G", 1), ("R", 2), ("A", 3)):
+                assert np.abs(got[name] - bgra[..., i]).max() <= tol, name
+        try:  # when OpenCV can read EXR here, it must agree with our own reader
+            os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")
+            import cv2
+            ref = cv2.imread(os.path.join(tmp, "alpha_1001_0.exr"), cv2.IMREAD_UNCHANGED)
+        except ImportError:
+            ref = None
+        if ref is not None:
+            assert np.abs(ref.reshape(alpha.shape) - alpha).max() == 0.0
+
+
+def test_exr_save_never_depends_on_opencv_flag():
+    """_save/_save_rgba go through _write_exr (OpenCV, then the built-in writer); the env flag is set before cv2 loads."""
+    assert py.count("_write_exr(") >= 3 and "ok = cv2.imwrite(path, a.astype" not in py
+    assert py.index('os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR"') < py.index("import cv2")
+    assert 'OPENCV_IO_ENABLE_OPENEXR' in (root/'__init__.py').read_text()
+
+
 def test_output_folder_ui_accepts_absolute():
     """The picker no longer refuses folders outside ComfyUI/output."""
     assert "data.outside" not in js and "const isAbsPath" in js

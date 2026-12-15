@@ -1,6 +1,9 @@
 """AlphaPrime (fork of Comfy Pro Alpha Generator by Rikin Patel): SAM 3.1 picks the subject, LTX-2.5 alpha-gen draws the edges (V3 API)."""
 import os
 
+# OpenCV registers its EXR codec once, at its first image read/write, and only if this is set by then (EXR matte output).
+os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")
+
 try:
     import folder_paths
 except ImportError:  # imported outside ComfyUI (pytest sets up the pack as a package for tests/): register nothing
