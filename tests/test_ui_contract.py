@@ -149,6 +149,56 @@ def test_exr_save_never_depends_on_opencv_flag():
     assert 'OPENCV_IO_ENABLE_OPENEXR' in (root/'__init__.py').read_text()
 
 
+def test_save_writes_real_files_with_extension_and_padding():
+    """The render failure ('cv2.imwrite could not find a writer for the specified extension' on an alpha_#####
+    name / an absolute output folder) is measured end to end: _save itself, with a stub OpenCV that has no EXR
+    writer (so the built-in one runs, real bytes on disk), over an absolute output folder. The file names must
+    carry the extension, the stem and the zero padding whatever the folder is."""
+    import os, sys, tempfile, types
+    import pytest
+    np = pytest.importorskip("numpy")
+    calls = []
+    stub = types.SimpleNamespace(
+        IMWRITE_EXR_TYPE=1, IMWRITE_EXR_TYPE_HALF=2, IMWRITE_EXR_TYPE_FLOAT=3,
+        IMWRITE_EXR_COMPRESSION=4, IMWRITE_EXR_COMPRESSION_ZIP=5,
+        error=type("error", (Exception,), {}),
+        imwrite=lambda path, arr, params=None: (calls.append((path, arr)), path.endswith(".png"))[1],
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        save_fns = _load_fns(py, ["_out_dir", "_write_exr_py", "_exr_type", "_write_exr", "_stem", "_digits", "_save"],
+                              {"np": np, "E": types.SimpleNamespace(_f32=lambda a: np.asarray(a, np.float32)),
+                               "folder_paths": types.SimpleNamespace(get_output_directory=lambda: os.path.join(tmp, "output"))})
+        _save = save_fns[-1]  # the rest it reaches through its own globals
+        rng = np.random.default_rng(1)
+        alpha = [rng.random((4, 6)).astype(np.float32) for _ in range(2)]
+        real_cv2 = sys.modules.get("cv2")
+        sys.modules["cv2"] = stub
+        try:
+            out = os.path.join(tmp, "elsewhere", "shot01")  # an absolute folder OUTSIDE ComfyUI/output
+            d = _save(alpha, out, "exr16", 1001, "alpha", 4)
+            assert d == os.path.realpath(out), "an absolute prefix is used as given"
+            assert os.path.isfile(os.path.join(out, "alpha_1001.exr")) and os.path.isfile(os.path.join(out, "alpha_1002.exr")), \
+                "the saved name must keep the .exr extension and the frame padding"
+            got = _read_exr(os.path.join(out, "alpha_1001.exr"))
+            assert list(got) == ["Y"] and np.abs(got["Y"] - alpha[0]).max() <= 1e-3  # half float
+            d = _save(alpha, out, "exr32", 1001, "my shot", 5)
+            assert os.path.isfile(os.path.join(out, "my_shot_01001.exr")), "stem is cleaned, 5 digits pad"
+            got = _read_exr(os.path.join(out, "my_shot_01001.exr"))
+            assert np.abs(got["Y"] - alpha[0]).max() == 0.0  # float round-trips exactly
+            d = _save(alpha, out, "png16", 1, "alpha", 2)
+            paths = [p for p, a in calls if a.dtype == np.uint16]
+            assert os.path.join(out, "alpha_01.png") in paths and os.path.join(out, "alpha_02.png") in paths
+            assert all(p.endswith(".png") for p in paths), "the PNG branch writes .png names"
+            assert all(a.dtype == np.uint16 for _, a in calls if a.dtype != np.float32), "PNG 16bit"
+            d = _save(alpha, out, "exr", 1001)  # legacy format string from pre-split workflows
+            assert os.path.isfile(os.path.join(out, "alpha_1001.exr"))
+        finally:
+            if real_cv2 is None:
+                sys.modules.pop("cv2", None)
+            else:
+                sys.modules["cv2"] = real_cv2
+
+
 def test_output_folder_ui_accepts_absolute():
     """The picker no longer refuses folders outside ComfyUI/output."""
     assert "data.outside" not in js and "const isAbsPath" in js
@@ -210,8 +260,9 @@ def test_keyframe_markers_recorded_on_select_and_find():
     for fn in ("selectSubject(t, subs", "async pickPoint(", "async detectInner("):
         body = js.split(fn, 1)[1].split("\n    }\n", 1)[0]
         assert "this.noteKey(" in body, f"{fn.strip()} must record a keyframe"
-    assert "keys: old.keys" in js, "keepPicks must carry the keyframes over a re-Find"
-    assert 'el("i", isT ? "key tgt" : "key")' in js
+    assert "keys: old.keys, finds: old.finds" in js, "keepPicks must carry the keyframes and Find markers over a re-Find"
+    assert "this.noteFind(this.frame)" in js.split("async detectInner(", 1)[1].split("\n    }\n", 1)[0], "Find alone is a tentative marker"
+    assert 'el("i", isT ? "key tgt" : isF ? "key found" : "key")' in js  # selected key, hollow Find, plain key
 
 
 def test_clearing_picks_removes_every_keyframe_marker():
@@ -230,7 +281,7 @@ const js = fs.readFileSync(src, "utf8");
 const fn = (name) => { const m = new RegExp(`^    (?:async )?${name}\\(.*?\\) \\{\\n[\\s\\S]*?\\n    \\}\\n`, "m").exec(js); if (!m) throw new Error("missing " + name); return m[0]; };
 const top = (re) => { const m = re.exec(js); if (!m) throw new Error("missing " + re); return m[0]; };
 const helpers = top(/const keyOf = [^\n]*\n/) + top(/function targetIdFor[\s\S]*?\n\}\n/);
-const body = ["shownSubjects", "deleteLayer", "noteKey", "pruneKeys", "setSpan"].map(fn).join("\n");
+const body = ["shownSubjects", "deleteLayer", "noteKey", "noteFind", "dropFound", "removeKey", "pruneKeys", "setSpan"].map(fn).join("\n");
 const Picker = new Function(`${helpers}\nreturn class P {\n${body}\n};`)();
 const box = (x) => [x, 0.5, 0.2, 0.4];
 const sub = (id, x, file) => ({ id, box: box(x), mask: { filename: file } });
@@ -274,6 +325,33 @@ p = mk(); p.picks.keys = [3, 4];
 check("prune: no target drops keys", p.pruneKeys() === true && p.picks.keys === undefined);
 p = mk(); p.picks.target = { id: 0, frame: 3, box: box(0.5) }; p.picks.keys = [3, 500, -1];
 p.pruneKeys(); check("prune: out of range dropped", p.picks.keys.join() === "3");
+// 6) Find on another frame -> tentative marker; deleting its (false) detection removes only that marker, never a selected key
+// (clicked-point target: it has no box, so no chip is ever "the target" and a layer delete only prunes markers)
+p = mk();
+a = [sub(0, 0.3, "a0"), sub(1, 0.7, "a1")];
+p.frameSubjects[10] = a; p.subjects = a; p.picks.detect = { frame: 10, subjects: a };
+p.picks.target = { frame: 10, x: 0.5, y: 0.5, points: [[0.5, 0.5]], neg: [], token: "t" }; p.noteKey(10); p.noteKey(25);  // 25 = selected earlier
+const fp = [sub(0, 0.9, "f0")];
+p.frameSubjects[40] = fp; p.noteFind(40); p.frame = 40;
+check("find: tentative marker recorded", p.picks.finds.join() === "40" && p.picks.keys.join() === "10,25");
+p.deleteLayer(fp[0], 40);
+check("find: false detection removed -> its marker gone", p.picks.finds === undefined);
+check("find: selected keys untouched", p.picks.keys.join() === "10,25" && !!p.picks.target);
+// 7) deleting a non-target layer on a selected-key frame keeps that key even when no detections are left there
+p.frameSubjects[25] = [sub(0, 0.5, "k0")]; p.frame = 25;
+p.deleteLayer(p.frameSubjects[25][0], 25);
+check("selected key survives a layer delete on its frame", p.picks.keys.join() === "10,25");
+// 8) selecting on a Find frame promotes it to a keyframe; right-click remove; target delete clears finds too
+p.noteFind(60); p.noteKey(60);
+check("promote: find -> key", p.picks.finds === undefined && p.picks.keys.join() === "10,25,60");
+p.removeKey(25); check("removeKey: one key removed", p.picks.keys.join() === "10,60");
+p.noteFind(70);
+p = mk(); a = [sub(0, 0.3, "a0"), sub(1, 0.7, "a1")];
+p.frameSubjects[10] = a; p.subjects = a; p.picks.detect = { frame: 10, subjects: a };
+p.picks.target = { id: 1, frame: 10, box: a[1].box }; p.noteKey(10); p.noteFind(70); p.frame = 10;
+p.deleteLayer(a[1], 10);
+check("target delete clears keys and finds", p.picks.keys === undefined && p.picks.finds === undefined && !p.picks.target);
+p = mk(); p.picks.finds = [5]; check("prune: finds without target dropped", p.pruneKeys() === true && p.picks.finds === undefined);
 console.log(JSON.stringify(out));
 """
 
@@ -290,7 +368,7 @@ def test_keyframe_marker_state_transitions():
     assert r.returncode == 0, r.stderr
     results = json.loads(r.stdout.strip().splitlines()[-1])
     bad = [n for n, ok in results if not ok]
-    assert not bad and len(results) >= 9, f"failed state checks: {bad}"
+    assert not bad and len(results) >= 17, f"failed state checks: {bad}"
 
 
 def test_all_button_only_resets_span_and_goes_through_undo():

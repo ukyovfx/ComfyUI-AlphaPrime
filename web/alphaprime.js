@@ -114,7 +114,7 @@ const css = `
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0ae0;border-radius:8px;padding:6px 10px;pointer-events:none;font:12px/1.45 ${SANS};color:#e8e8e8}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.key{cursor:pointer;width:7px;height:7px;top:1.5px;border-radius:50%;background:${BRAND.good}}.sm-markers i.key.tgt{background:${BRAND.amber};box-shadow:0 0 0 2px #fff}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-scrub>span{text-align:right;white-space:nowrap;overflow:hidden}.sm-scrub>.sm-span-btns:not(.sm-transport){justify-content:flex-end}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button{min-width:36px}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.key{cursor:pointer;width:7px;height:7px;top:1.5px;border-radius:50%;background:${BRAND.good}}.sm-markers i.key.tgt{background:${BRAND.amber};box-shadow:0 0 0 2px #fff}.sm-markers i.key.found{background:transparent;box-shadow:inset 0 0 0 2px ${BRAND.good}}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-scrub>span{text-align:right;white-space:nowrap;overflow:hidden}.sm-scrub>.sm-span-btns:not(.sm-transport){justify-content:flex-end}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button{min-width:36px}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -1502,18 +1502,47 @@ class Picker {
         const keys = new Set(this.picks.keys || []);
         keys.add(frame);
         this.picks.keys = [...keys].sort((a, b) => a - b);
+        this.dropFound(frame);  // selected now: no longer a tentative Find-only frame
+    }
+
+    /** Model: a layer = one subject (the target); its keyframes (`keys`) = the frames the user selected it on. A Find on
+     *  another frame only leaves a tentative marker (`finds`, hollow) that goes away with its detections. */
+    noteFind(frame) {
+        if ((this.picks.keys || []).includes(frame)) return;
+        const finds = new Set(this.picks.finds || []);
+        finds.add(frame);
+        this.picks.finds = [...finds].sort((a, b) => a - b);
+    }
+
+    removeKey(frame) {
+        if (this.picks.keys) {
+            this.picks.keys = this.picks.keys.filter((f) => f !== frame);
+            if (!this.picks.keys.length) delete this.picks.keys;
+        }
+        this.dropFound(frame);
+        this.writePicks(); this.render();
+    }
+
+    dropFound(frame) {
+        if (!this.picks.finds) return;
+        this.picks.finds = this.picks.finds.filter((f) => f !== frame);
+        if (!this.picks.finds.length) delete this.picks.finds;
     }
 
     /** Drop keyframe leftovers from the saved picks: with no subject (no target) there are no keyframes, and keys outside
      *  the loaded plate belong to something else. Returns true when picks changed (the caller writes them). */
     pruneKeys() {
-        const keys = this.picks.keys;
-        if (keys === undefined) return false;
+        let changed = false;
         const last = this.info ? this.info.frames - 1 : -1;
-        const kept = this.picks.target && Array.isArray(keys) ? keys.filter((f) => Number.isInteger(f) && f >= 0 && f <= last) : [];
-        if (kept.length) { if (kept.length === keys.length) return false; this.picks.keys = kept; }
-        else delete this.picks.keys;
-        return true;
+        for (const name of ["keys", "finds"]) {
+            const keys = this.picks[name];
+            if (keys === undefined) continue;
+            const kept = this.picks.target && Array.isArray(keys) ? keys.filter((f) => Number.isInteger(f) && f >= 0 && f <= last) : [];
+            if (kept.length) { if (kept.length === keys.length) continue; this.picks[name] = kept; }
+            else delete this.picks[name];
+            changed = true;
+        }
+        return changed;
     }
 
     /** Scrub markers: span range, selection/Find keyframes (green, target ringed), cut/add frames (orange), failed/warning frames (red). */
@@ -1540,12 +1569,17 @@ class Picker {
         const tf = this.picks.target?.frame;
         // No subject yet = no keyframes: a Find alone (or a saved leftover) shows nothing until a target is selected.
         const keys = new Set(this.picks.target ? [...(this.picks.keys || []), ...(tf != null ? [tf] : [])] : []);
-        for (const f of [...keys].filter((k) => k >= 0 && k <= this.info.frames - 1).sort((a, b) => a - b)) {
-            const isT = f === tf;
-            const d = el("i", isT ? "key tgt" : "key");
+        const finds = new Set(this.picks.target ? (this.picks.finds || []).filter((f) => !keys.has(f)) : []);
+        for (const f of [...keys, ...finds].filter((k) => k >= 0 && k <= this.info.frames - 1).sort((a, b) => a - b)) {
+            const isT = f === tf, isF = finds.has(f);
+            const d = el("i", isT ? "key tgt" : isF ? "key found" : "key");
             d.style.left = `${(f / total) * 100}%`;
-            d.title = `${isT ? "Target selected" : "Keyframe"} on frame ${this.num(f)} — click to jump`;
+            d.title = `${isT ? "Target selected" : isF ? "Found here (not selected)" : "Keyframe"} on frame ${this.num(f)} — click to jump`;
             d.onclick = (e) => { e.stopPropagation(); this.seek(f); };
+            if (!isT) {  // convenience: right-click removes a keyframe / Find marker (the target's own frame stays; Ctrl+Z undoes)
+                d.title += " / right-click: remove";
+                d.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); this.removeKey(f); };
+            }
             kids.push(d);
         }
         for (const f of this.picks.failedFrames || []) {
@@ -1711,7 +1745,8 @@ class Picker {
             // detections by box overlap (ids are renumbered on every Find).
             this.picks = { ...this.keepPicks(subjects), view: this.info, prompt,
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
-            this.noteKey(this.frame);
+            // The target re-matched on this frame = a keyframe of it; any other Find is only tentative (hollow marker).
+            if (this.picks.target?.frame === this.frame) this.noteKey(this.frame); else this.noteFind(this.frame);
             this.subjects = subjects;
             this.writePicks();
             this.tab = "pick";
@@ -1749,7 +1784,7 @@ class Picker {
             others.push(o);
         }
         return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames,
-                 span: old.span, lastOut: old.lastOut, keys: old.keys, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
+                 span: old.span, lastOut: old.lastOut, keys: old.keys, finds: old.finds, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1990,15 +2025,10 @@ class Picker {
         }
         // Keyframe markers follow the layer: deleting the target clears the whole pick (target, cuts, adds,
         // exclusions), so every keyframe marker goes with it -- a later pick must not resurrect old markers.
-        // Deleting another layer only drops this frame's marker when no detections are left on it.
-        if (this.picks.keys) {
-            if (!this.picks.target) delete this.picks.keys;
-            else {
-                const has = (f) => !!this.frameSubjects?.[f]?.length || (d?.frame === f && !!this.subjects.length);
-                this.picks.keys = this.picks.keys.filter((f) => f !== at || has(f));
-                if (!this.picks.keys.length) delete this.picks.keys;
-            }
-        }
+        // Deleting another layer (a false detection) never touches the selected keyframes; it only drops this frame's
+        // tentative Find marker once no detections are left on it.
+        if (!this.picks.target) { delete this.picks.keys; delete this.picks.finds; }
+        else if (!(this.frameSubjects?.[at]?.length || (d?.frame === at && this.subjects.length))) this.dropFound(at);
         this._layersKey = "";  // force the chip list to rebuild even if the key happens to match
         this.writePicks(); this.render();
     }
