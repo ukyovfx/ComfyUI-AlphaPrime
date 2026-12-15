@@ -281,7 +281,7 @@ const js = fs.readFileSync(src, "utf8");
 const fn = (name) => { const m = new RegExp(`^    (?:async )?${name}\\(.*?\\) \\{\\n[\\s\\S]*?\\n    \\}\\n`, "m").exec(js); if (!m) throw new Error("missing " + name); return m[0]; };
 const top = (re) => { const m = re.exec(js); if (!m) throw new Error("missing " + re); return m[0]; };
 const helpers = top(/const keyOf = [^\n]*\n/) + top(/function targetIdFor[\s\S]*?\n\}\n/);
-const body = ["shownSubjects", "deleteLayer", "noteKey", "noteFind", "dropFound", "removeKey", "pruneKeys", "setSpan"].map(fn).join("\n");
+const body = ["shownSubjects", "deleteLayer", "noteKey", "noteFind", "dropFound", "removeKey", "pruneKeys", "setSpan", "keyframeSets", "jumpKey"].map(fn).join("\n");
 const Picker = new Function(`${helpers}\nreturn class P {\n${body}\n};`)();
 const box = (x) => [x, 0.5, 0.2, 0.4];
 const sub = (id, x, file) => ({ id, box: box(x), mask: { filename: file } });
@@ -352,6 +352,14 @@ p.picks.target = { id: 1, frame: 10, box: a[1].box }; p.noteKey(10); p.noteFind(
 p.deleteLayer(a[1], 10);
 check("target delete clears keys and finds", p.picks.keys === undefined && p.picks.finds === undefined && !p.picks.target);
 p = mk(); p.picks.finds = [5]; check("prune: finds without target dropped", p.pruneKeys() === true && p.picks.finds === undefined);
+// 9) [ / ] jump between keyframe markers (selected + tentative); nothing without a subject
+p = mk(); p.picks.keys = [10, 30]; p.picks.finds = [20];
+let went = []; p.seek = (f) => went.push(f);
+p.jumpKey(1); check("jump: no subject = no markers = no jump", went.length === 0);
+p.picks.target = { id: 0, frame: 10, box: box(0.5) };
+p.frame = 10; p.jumpKey(1); p.frame = 20; p.jumpKey(1); p.frame = 30; p.jumpKey(1);
+p.frame = 30; p.jumpKey(-1); p.frame = 10; p.jumpKey(-1);
+check("jump: next/prev over keys and finds", went.join() === "20,30,20");
 console.log(JSON.stringify(out));
 """
 
@@ -368,7 +376,7 @@ def test_keyframe_marker_state_transitions():
     assert r.returncode == 0, r.stderr
     results = json.loads(r.stdout.strip().splitlines()[-1])
     bad = [n for n, ok in results if not ok]
-    assert not bad and len(results) >= 17, f"failed state checks: {bad}"
+    assert not bad and len(results) >= 19, f"failed state checks: {bad}"
 
 
 def test_all_button_only_resets_span_and_goes_through_undo():

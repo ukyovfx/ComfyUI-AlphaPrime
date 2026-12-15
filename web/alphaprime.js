@@ -716,6 +716,8 @@ class Picker {
             if (e.key.toLowerCase() === "l") this.play(1);
             if (e.key.toLowerCase() === "i") this.setSpan("in");
             if (e.key.toLowerCase() === "o") this.setSpan("out");
+            if (e.key === "[") this.jumpKey(-1);  // previous / next keyframe marker
+            if (e.key === "]") this.jumpKey(1);
         });
         this.canvas.addEventListener("pointermove", (e) => {
             if (e.buttons && this.tab === "result") return this.onPointer(e);
@@ -751,7 +753,7 @@ class Picker {
         this.playBtns = {};
         // Transport: |◀ first frame + ◀ reverse play (one arrow, no bar) + ▶/⏸ play-pause toggle + ▶| last frame.
         for (const [key, t, title, fn] of [
-            ["start", "|\u25C0", "First frame", () => { this.stopPlay(); if (this.info) this.seek(this.playRange()[0]); }],
+            ["start", "|\u25C0", "First frame ([ / ] jump between keyframe markers)", () => { this.stopPlay(); if (this.info) this.seek(this.playRange()[0]); }],
             [-1, "\u25C0", "Reverse play (J)", () => this.playDir === -1 && this.playTimer ? this.stopPlay() : this.play(-1)],
             [1, "\u25B6", "Play (L / Space)", () => this.playDir === 1 && this.playTimer ? this.stopPlay() : this.play(1)],
             ["end", "\u25B6|", "Last frame", () => { this.stopPlay(); if (this.info) this.seek(this.playRange()[1]); }],
@@ -1545,6 +1547,24 @@ class Picker {
         return changed;
     }
 
+    /** The keyframes the scrubber shows: selected frames (incl. the target's own) and tentative Find-only frames.
+     *  No subject yet = no keyframes: a Find alone (or a saved leftover) shows nothing until a target is selected. */
+    keyframeSets() {
+        const t = this.picks.target;
+        const keys = new Set(t ? [...(this.picks.keys || []), ...(t.frame != null ? [t.frame] : [])] : []);
+        const finds = new Set(t ? (this.picks.finds || []).filter((f) => !keys.has(f)) : []);
+        return { keys, finds };
+    }
+
+    /** Jump to the previous (-1) / next (+1) keyframe or Find marker from the current frame ([ and ] on the viewer). */
+    jumpKey(dir) {
+        if (!this.info) return;
+        const { keys, finds } = this.keyframeSets();
+        const all = [...keys, ...finds].filter((f) => f >= 0 && f < this.info.frames).sort((a, b) => a - b);
+        const to = dir > 0 ? all.find((f) => f > this.frame) : [...all].reverse().find((f) => f < this.frame);
+        if (to != null) this.seek(to);
+    }
+
     /** Scrub markers: span range, selection/Find keyframes (green, target ringed), cut/add frames (orange), failed/warning frames (red). */
     updateMarkers() {
         if (!this.markers || !this.info) return;
@@ -1567,9 +1587,7 @@ class Picker {
         // Keyframes: every frame a subject was selected or Found on (dots under the scrubber); the current target's
         // frame is the ringed one. Click = jump there.
         const tf = this.picks.target?.frame;
-        // No subject yet = no keyframes: a Find alone (or a saved leftover) shows nothing until a target is selected.
-        const keys = new Set(this.picks.target ? [...(this.picks.keys || []), ...(tf != null ? [tf] : [])] : []);
-        const finds = new Set(this.picks.target ? (this.picks.finds || []).filter((f) => !keys.has(f)) : []);
+        const { keys, finds } = this.keyframeSets();
         for (const f of [...keys, ...finds].filter((k) => k >= 0 && k <= this.info.frames - 1).sort((a, b) => a - b)) {
             const isT = f === tf, isF = finds.has(f);
             const d = el("i", isT ? "key tgt" : isF ? "key found" : "key");
