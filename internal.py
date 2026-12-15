@@ -902,7 +902,14 @@ def _native_alpha(alpha, native_hw, tiles, coverage, others):
 
 
 def _out_dir(prefix):
-    """filename_prefix -> folder under ComfyUI/output (a prefix like ../x must not write outside it, as SaveImage)."""
+    """filename_prefix -> output folder. An absolute path (C:/shots/x, /mnt/x) is used as given, anywhere on the machine.
+    A relative prefix stays under ComfyUI/output (a prefix like ../x must not write outside it, as SaveImage)."""
+    p = str(prefix or "").strip()
+    if p and os.path.isabs(p):
+        out = os.path.realpath(p)
+        os.makedirs(out, exist_ok=True)
+        return out
+    prefix = p
     base = os.path.realpath(folder_paths.get_output_directory())
     out = os.path.realpath(os.path.join(base, prefix))
     try:

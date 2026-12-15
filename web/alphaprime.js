@@ -190,6 +190,9 @@ function shortPath(p, max = 56) {
     return out;
 }
 
+/** True for a full path (C:\x, C:/x, /x, \\server\x): the node writes there as given instead of under ComfyUI/output. */
+const isAbsPath = (p) => /^(?:[A-Za-z]:[\\/]|[\\/])/.test(String(p ?? "").trim());
+
 /** File-name stem as the server will store it (internal._stem): letters, digits . _ - only, never empty. */
 const cleanStem = (s) => String(s ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+|\.+$/g, "").slice(0, 64) || "alpha";
 const DEFAULT_DIGITS = 4;
@@ -558,8 +561,10 @@ class Picker {
         // Output settings are always on the Render screen (not buried in Advanced): where it saves,
         // in what format, and where the last render actually went (kept in picks, survives reload).
         this.outBox = el("input", "sm-input sm-out");
-        this.outBox.placeholder = "output folder (e.g. alphaprime/shot)";
-        this.outBox.title = "Output folder under ComfyUI/output (files are written inside it as alpha_<frame>.exr / .png)";
+        this.outBox.placeholder = "folder (alphaprime/shot or D:/shots/shot01)";
+        this.outBox.title = "Output folder. A relative name (alphaprime/shot) is created under ComfyUI/output; " +
+            "a full path (D:/shots/shot01 or /mnt/shots/shot01) is used as given, anywhere on this machine. " +
+            "Files are written inside it as alpha_<frame>.exr / .png";
         this.outBox.value = this.w.filename_prefix?.value || "";
         for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
         this.outBox.addEventListener("input", () => {
@@ -586,7 +591,7 @@ class Picker {
         const outRow = el("div", "sm-outrow");
         const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
         this.outBrowse = btn("small", "folder", "Browse…");
-        this.outBrowse.title = "Pick the output folder in a folder dialog (must be inside ComfyUI/output)";
+        this.outBrowse.title = "Pick the output folder in a folder dialog (any folder on the ComfyUI machine)";
         this.outBrowse.onclick = () => this.browseOutput();
         this.outBrowse.addEventListener("pointerdown", (e) => e.stopPropagation());
         outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.outBrowse);
@@ -1176,8 +1181,8 @@ class Picker {
         this.render();
     }
 
-    /** Output folder via the server's native folder dialog (same machine as ComfyUI). The dialog answer comes back as
-     *  a filename_prefix (relative to ComfyUI/output); a folder outside output is refused, as the node would. */
+    /** Output folder via the server's native folder dialog (same machine as ComfyUI). The answer comes back as a
+     *  filename_prefix: relative to ComfyUI/output for a folder inside it, else the absolute path (the node writes there). */
     async browseOutput() {
         this.outBrowse.disabled = true;
         this.outBrowse.label.textContent = "Browsing…";
@@ -1189,10 +1194,6 @@ class Picker {
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
             if (data.cancelled) return;
-            if (data.outside) {
-                alert(`${TITLE}: that folder is outside the ComfyUI output folder.\n\nChoose a subfolder of:\n${data.output_dir}`);
-                return;
-            }
             if (!data.prefix) return;
             this._outFolder = { prefix: data.prefix, folder: data.folder };
             this.setWidget("filename_prefix", data.prefix);
@@ -1256,7 +1257,7 @@ class Picker {
         const show = (folder) => {
             this.outDir.classList.toggle("empty", !prefix);
             if (!prefix) {
-                const text = "type an output folder above (e.g. alphaprime/shot)";
+                const text = "type an output folder above (alphaprime/shot or D:/shots/shot01)";
                 this.outDir._key = null;
                 if (this.outDir.textContent !== text) this.outDir.textContent = text;
                 this.outDir.title = text;
@@ -1268,7 +1269,8 @@ class Picker {
             const name = `${stem}_${String(ex).padStart(digits, "0")}.${ext}`;
             setPath(this.outDir, folder, `${name}${scale === "half" ? " · Half size" : ""}`);
         };
-        show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
+        // Before the server answers: an absolute prefix is its own folder, a relative one sits under ComfyUI/output.
+        show(this._outFolder?.prefix === prefix ? this._outFolder.folder : isAbsPath(prefix) ? prefix : `ComfyUI/output/${prefix}`);
         if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
             clearTimeout(this._outTimer);
             this._outTimer = setTimeout(async () => {

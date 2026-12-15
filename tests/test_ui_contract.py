@@ -43,13 +43,42 @@ def test_prefix_for_folder():
         assert f(base, os.path.join(base, "..", "elsewhere")) is None
 
 
-def _load_fns(src, names):
+def _load_fns(src, names, extra=None):
     import ast, os
-    ns = {"os": os}
+    ns = {"os": os, **(extra or {})}
     for n in ast.parse(src).body:
         if isinstance(n, ast.FunctionDef) and n.name in names:
             exec(compile(ast.Module([n], []), "internal", "exec"), ns)
     return [ns[k] for k in names]
+
+
+def test_output_folder_absolute_or_relative():
+    """Output folder: a relative prefix stays under ComfyUI/output, an absolute one is used as given (anywhere);
+    the node (_out_dir) and the info route (_folder_for_prefix) agree."""
+    import os, tempfile, types
+    with tempfile.TemporaryDirectory() as tmp:
+        out_base = os.path.join(tmp, "output")
+        os.makedirs(out_base)
+        elsewhere = os.path.join(tmp, "elsewhere", "shot01")
+        fp = types.SimpleNamespace(get_output_directory=lambda: out_base)
+        (out_dir,) = _load_fns(py, ["_out_dir"], {"folder_paths": fp})
+        (folder_for,) = _load_fns((root/'__init__.py').read_text(), ["_folder_for_prefix"])
+        real = os.path.realpath
+        assert out_dir("alphaprime/shot") == real(os.path.join(out_base, "alphaprime", "shot"))
+        assert out_dir(elsewhere) == real(elsewhere) and os.path.isdir(elsewhere)
+        try:
+            out_dir("../escape")
+            assert False, "a relative prefix must not leave ComfyUI/output"
+        except ValueError:
+            pass
+        assert folder_for(out_base, "a/b") == real(os.path.join(out_base, "a", "b"))
+        assert folder_for(out_base, elsewhere) == real(elsewhere)
+        assert folder_for(out_base, "../escape") == ""
+
+
+def test_output_folder_ui_accepts_absolute():
+    """The picker no longer refuses folders outside ComfyUI/output."""
+    assert "data.outside" not in js and "const isAbsPath" in js
 
 
 def test_file_name_stem_and_digits():

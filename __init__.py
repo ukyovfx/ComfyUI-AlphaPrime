@@ -23,6 +23,20 @@ def _prefix_for_folder(base: str, folder: str) -> str | None:
     rel = os.path.relpath(folder, base)
     return None if rel == "." else rel.replace(os.sep, "/")
 
+
+def _folder_for_prefix(base: str, prefix: str) -> str:
+    """filename_prefix -> the folder it saves to: an absolute path as given (any folder), a relative one under `base`
+    (ComfyUI/output). "" when a relative prefix escapes `base` (the node refuses it too)."""
+    prefix = str(prefix or "").strip()
+    if prefix and os.path.isabs(prefix):
+        return os.path.realpath(prefix)
+    base = os.path.realpath(base)
+    folder = os.path.realpath(os.path.join(base, prefix))
+    try:
+        return folder if os.path.commonpath([base, folder]) == base else ""
+    except ValueError:  # Windows: a prefix on another drive has no common path with base
+        return ""
+
 if folder_paths is not None:
     from typing_extensions import override
 
@@ -95,9 +109,9 @@ if folder_paths is not None:
     try:
         @PromptServer.instance.routes.post("/alphaprime/browsedir")
         async def _ap_browsedir(request):
-            # Native folder dialog (same mechanism as /alphaprime/browse) for the Output folder. The node only
-            # writes under ComfyUI/output, so the dialog opens there (or in the current prefix folder) and the
-            # answer is converted back to a filename_prefix; a folder outside output is reported, not accepted.
+            # Native folder dialog (same mechanism as /alphaprime/browse) for the Output folder. It opens in the
+            # current folder (default ComfyUI/output). A folder inside output comes back as a relative
+            # filename_prefix; any other folder comes back as its absolute path (the node writes there as given).
             import asyncio as _aio
             try:
                 body = await request.json()
@@ -106,12 +120,11 @@ if folder_paths is not None:
             base = os.path.realpath(folder_paths.get_output_directory())
             initial = base
             cur = str(body.get("prefix") or "").strip()
-            if cur:
-                cand = os.path.realpath(os.path.join(base, cur))
-                while cand != base and not os.path.isdir(cand):  # not rendered yet: nearest existing parent
-                    cand = os.path.dirname(cand)
-                if _prefix_for_folder(base, cand) is not None:
-                    initial = cand
+            cand = _folder_for_prefix(base, cur) if cur else ""
+            while cand and not os.path.isdir(cand) and os.path.dirname(cand) != cand:  # not rendered yet: nearest existing parent
+                cand = os.path.dirname(cand)
+            if cand and os.path.isdir(cand):
+                initial = cand
 
             def _dialog():
                 import tkinter as _tk
@@ -120,7 +133,7 @@ if folder_paths is not None:
                 root.withdraw()
                 root.attributes("-topmost", True)
                 try:
-                    return _fd.askdirectory(title="Select the output folder (inside ComfyUI/output)",
+                    return _fd.askdirectory(title="Select the output folder",
                                             initialdir=initial, mustexist=False)
                 finally:
                     root.destroy()
@@ -131,10 +144,11 @@ if folder_paths is not None:
                 return _web.json_response({"error": f"native dialog unavailable: {_e}"}, status=501)
             if not picked:
                 return _web.json_response({"cancelled": True})
-            prefix = _prefix_for_folder(base, picked)
-            if prefix is None:
-                return _web.json_response({"outside": True, "output_dir": base, "picked": picked})
-            return _web.json_response({"prefix": prefix, "folder": os.path.realpath(picked)})
+            folder = os.path.realpath(picked)
+            prefix = _prefix_for_folder(base, folder)
+            if prefix is None:  # outside output (or output itself): the absolute path is the prefix
+                return _web.json_response({"prefix": folder, "folder": folder, "absolute": True})
+            return _web.json_response({"prefix": prefix, "folder": folder})
     except Exception as _e:
         print(f"[AlphaPrime] browsedir route unavailable: {_e}")
     try:
@@ -215,19 +229,16 @@ if folder_paths is not None:
         async def _ap_outputinfo(request):
             # Absolute save folder for a filename_prefix, so the Render screen can always show
             # where files will land (ComfyUI/output/<prefix>) instead of a bare relative prefix.
-            # Read-only: never creates the folder; a prefix escaping output is reported, not resolved.
+            # Read-only: never creates the folder. An absolute prefix resolves to itself; a relative one escaping
+            # output is reported, not resolved.
             prefix = (request.query.get("prefix") or "").strip()
             base = os.path.realpath(folder_paths.get_output_directory())
             if not prefix:
                 return _web.json_response({"output_dir": base, "folder": "", "error": "empty prefix"})
-            folder = os.path.realpath(os.path.join(base, prefix))
-            try:
-                inside = os.path.commonpath([base, folder]) == base
-            except ValueError:  # Windows: a prefix on another drive ("D:/x") has no common path with base
-                inside = False
-            if not inside:
+            folder = _folder_for_prefix(base, prefix)
+            if not folder:
                 return _web.json_response({"output_dir": base, "folder": "",
-                                           "error": "prefix points outside the ComfyUI output folder"})
+                                           "error": "a relative prefix must stay inside the ComfyUI output folder"})
             return _web.json_response({"output_dir": base, "folder": folder,
                                        "exists": os.path.isdir(folder)})
     except Exception as _e:
