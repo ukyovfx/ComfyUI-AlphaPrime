@@ -141,6 +141,24 @@ def test_keyframe_markers_recorded_on_select_and_find():
     assert 'el("i", isT ? "key tgt" : "key")' in js
 
 
+def test_clearing_picks_removes_every_keyframe_marker():
+    """Clear picks / New subject must not carry `keys` over, and deleting a layer drops its frame's marker."""
+    for fn in ("this.clearBtn.onclick", "    newSubject()"):
+        body = js.split(fn, 1)[1].split("this.parts = {};", 1)[0]
+        assert "keys" not in body.replace("no keys", "").replace("No `keys`", ""), f"{fn.strip()} must not keep keyframes"
+    body = js.split("    deleteLayer(p, at) {", 1)[1].split("\n    }\n", 1)[0]
+    assert "this.picks.keys" in body, "deleteLayer must drop the keyframe markers of what it deleted"
+
+
+def test_all_button_only_resets_span_and_goes_through_undo():
+    """All = back to the full span: it must not touch picks/keys, and it must be an undoable write."""
+    body = js.split("    setSpan(which) {", 1)[1].split("\n    }\n", 1)[0]
+    assert "delete this.picks.span" in body
+    for forbidden in ("keys", "cuts", "adds", "others", "target", "detect"):
+        assert forbidden not in body, f"setSpan must not touch {forbidden}"
+    assert "this.writePicks()" in body, "setSpan must write through writePicks so Ctrl+Z restores it"
+
+
 def test_output_info_lookup_cannot_loop_or_go_stale():
     """Saves-to lookup: a prefix typed during a request is re-asked after it, a refused/unanswered prefix is not asked
     again (no 250 ms retry loop), and a refused relative prefix is shown as such instead of a made-up folder."""

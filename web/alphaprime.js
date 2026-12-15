@@ -553,11 +553,12 @@ class Picker {
         this.findEl.append(this.promptBox, this.detectBtn);
 
         this.clearBtn = btn("quiet", "clear", "Clear picks");
+        this.clearBtn.title = "Remove the target, cuts, adds and all keyframe markers (Ctrl+Z undoes)";
         this.clearBtn.onclick = () => {
             // view = the loaded plate: without it a saved workflow reopens with no plate and the next Load can't tell it changed
             this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, view: this.picks.view,
-                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut,
-                           keys: this.picks.detect ? [this.picks.detect.frame] : undefined };  // the kept Find frame stays a keyframe
+                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut };
+            // No `keys`: clearing the picks removes every keyframe marker (the next Find/selection records its own).
             this.parts = {};
             this.writePicks(); this.render();
         };
@@ -726,7 +727,7 @@ class Picker {
         this.spanBtns = el("div", "sm-span-btns");
         for (const [t, title, fn] of [["In", "Render from this frame (I)", () => this.setSpan("in")],
                                      ["Out", "Render to this frame (O)", () => this.setSpan("out")],
-                                     ["All", "Render the full shot", () => this.setSpan(null)]]) {
+                                     ["All", "Render the full shot (only resets In/Out; picks and markers stay. Ctrl+Z undoes)", () => this.setSpan(null)]]) {
             const b = el("button", null, t); b.type = "button"; b.title = title; b.onclick = fn;
             b.addEventListener("pointerdown", (e) => e.stopPropagation());
             this.spanBtns.append(b);
@@ -1182,7 +1183,7 @@ class Picker {
         w.value = next;
         this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt,
                        view: this.picks.view, layerNames: this.picks.layerNames, span: this.picks.span,
-                       lastOut: this.picks.lastOut, keys: this.picks.detect ? [this.picks.detect.frame] : undefined };
+                       lastOut: this.picks.lastOut };  // no keys: the previous subject's keyframe markers go with it
         this.parts = {};
         this.result = null;
         this.pending = null;
@@ -1949,6 +1950,14 @@ class Picker {
             this.picks.others = (this.picks.others || []).filter((o) => !(o.frame === at && o.id === p.id));
             for (const a of this.picks.adds || [])
                 if (a.frame === at && a.mergedIds) a.mergedIds = a.mergedIds.filter((id) => id !== p.id);
+        }
+        // Keyframe markers follow the layer: a frame left with no detections loses its marker, and deleting the
+        // target (which clears the whole pick) drops every selection marker that has no detections behind it.
+        if (this.picks.keys) {
+            const has = (f) => !!this.frameSubjects?.[f]?.length || (d?.frame === f && !!this.subjects.length);
+            const targetGone = !this.picks.target;
+            this.picks.keys = this.picks.keys.filter((f) => (targetGone ? has(f) : f !== at || has(f)));
+            if (!this.picks.keys.length) delete this.picks.keys;
         }
         this._layersKey = "";  // force the chip list to rebuild even if the key happens to match
         this.writePicks(); this.render();
