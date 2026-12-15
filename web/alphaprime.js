@@ -67,16 +67,19 @@ const css = `
 .sm-outlabel{flex:0 0 72px;font:600 11px/1 ${SANS};color:${BRAND.muted}}
 .sm-outpair{display:flex;align-items:center;gap:8px;min-width:0}
 .sm-outpair .sm-outlabel{flex:0 0 auto}
-.sm-outpair + .sm-outpair{margin-left:12px}
-.sm-outrow .sm-select{flex:0 0 auto;min-width:96px}
+.sm-outpair + .sm-outpair{margin-left:16px}
+.sm-outrow .sm-select{flex:0 0 112px;width:112px}
+.sm-outrow .sm-btn{flex:0 0 auto}
 .sm-outfoot{display:flex;flex-direction:column;gap:4px;border-top:1px solid ${BRAND.line};padding-top:8px;min-width:0}
 .sm-pathrow{display:flex;align-items:baseline;gap:8px;min-width:0}
 .sm-pathrow .sm-outlabel{line-height:1.45}
+.sm-pth{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-ptail{flex:0 0 auto;white-space:nowrap;color:${BRAND.muted}99}
 .sm-actions .sm-btn,.sm-actions .sm-select{--h:34px;height:34px}
 .sm-outbox{flex:1;min-width:0;height:30px;box-sizing:border-box;border:1px solid ${BRAND.line};border-radius:8px;background:${BRAND.navy2}}
 .sm-outbox:focus-within{border-color:${BRAND.amber}}
 .sm-outbox .sm-input{width:100%;height:100%;box-sizing:border-box;font:11.5px/1 ${MONO}}
-.sm-outdir{flex:1 1 0;min-width:0;font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.sm-outdir{flex:1 1 0;min-width:0;display:flex;align-items:baseline;gap:8px;font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;white-space:nowrap;user-select:text}
 .sm-outdir.empty{font-family:${SANS};font-style:italic}
 .sm-outdir i{font-style:normal;color:${BRAND.muted}99}
 .sm-outdir b{color:${BRAND.text};font-weight:600}
@@ -154,6 +157,7 @@ const ICON = {
     tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     next: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M19 8v6M16 11h6"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     eyeOff: '<path d="M2.5 12S6 5.5 12 5.5c1.7 0 3.2.5 4.5 1.3M21.5 12S18 18.5 12 18.5c-1.7 0-3.2-.5-4.5-1.3M4 4l16 16"/>',
 };
 
@@ -535,7 +539,7 @@ class Picker {
         // in what format, and where the last render actually went (kept in picks, survives reload).
         this.outBox = el("input", "sm-input sm-out");
         this.outBox.placeholder = "output folder (e.g. alphaprime/shot)";
-        this.outBox.title = "Output folder under ComfyUI/output (alpha_##### files are written inside it)";
+        this.outBox.title = "Output folder under ComfyUI/output (files are written inside it as alpha_<frame>.exr / .png)";
         this.outBox.value = this.w.filename_prefix?.value || "";
         for (const ev of ["keydown", "keyup", "keypress"]) this.outBox.addEventListener(ev, (e) => e.stopPropagation());
         this.outBox.addEventListener("input", () => {
@@ -543,13 +547,15 @@ class Picker {
             this.syncOutput();
         });
         this.formatSel = el("select", "sm-select");
-        this.formatSel.title = "Matte format: png16 = 16-bit PNG · exr16 = half-float EXR · exr32 = float EXR";
-        for (const v of ["png16", "exr16", "exr32"]) { const o = el("option", null, v); o.value = v; this.formatSel.append(o); }
+        this.formatSel.title = "Matte format: PNG 16bit · EXR 16bit (half float) · EXR 32bit (float, bigger files)";
+        for (const [v, t] of [["png16", "PNG 16bit"], ["exr16", "EXR 16bit"], ["exr32", "EXR 32bit"]]) {
+            const o = el("option", null, t); o.value = v; this.formatSel.append(o);
+        }
         for (const ev of ["pointerdown", "mousedown"]) this.formatSel.addEventListener(ev, (e) => e.stopPropagation());
         this.formatSel.onchange = () => { if (this.w.format) this.w.format.value = this.formatSel.value; this.syncOutput(); };
         this.scaleSel = el("select", "sm-select");
-        this.scaleSel.title = "Output resolution: native = plate size · half = half width/height";
-        for (const [v, t] of [["native", "native"], ["half", "half"]]) {
+        this.scaleSel.title = "Output resolution: 原寸 = plate size · 半分 = half width/height";
+        for (const [v, t] of [["native", "原寸"], ["half", "半分"]]) {
             const o = el("option", null, t); o.value = v; this.scaleSel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) this.scaleSel.addEventListener(ev, (e) => e.stopPropagation());
@@ -557,12 +563,17 @@ class Picker {
         // Two rows with one label column: folder on top, format + resolution under it, then the resolved paths.
         const outRow = el("div", "sm-outrow");
         const outWrap = el("div", "sm-outbox"); outWrap.append(this.outBox);
-        outRow.append(el("span", "sm-outlabel", "Output"), outWrap);
+        this.outBrowse = btn("small", "folder", "Browse…");
+        this.outBrowse.title = "Pick the output folder in a folder dialog (must be inside ComfyUI/output)";
+        this.outBrowse.onclick = () => this.browseOutput();
+        this.outBrowse.addEventListener("pointerdown", (e) => e.stopPropagation());
+        outRow.append(el("span", "sm-outlabel", "Output"), outWrap, this.outBrowse);
         const fmtRow = el("div", "sm-outrow");
         const fmtPair = el("div", "sm-outpair"), scalePair = el("div", "sm-outpair");
-        fmtPair.append(this.formatSel);
+        fmtPair.append(el("span", "sm-outlabel", "Format"), this.formatSel);
+        fmtPair.firstChild.style.flexBasis = "72px";  // same label column as Output / Saves to
         scalePair.append(el("span", "sm-outlabel", "Resolution"), this.scaleSel);
-        fmtRow.append(el("span", "sm-outlabel", "Format"), fmtPair, scalePair);
+        fmtRow.append(fmtPair, scalePair);
         // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-pathrow");
@@ -1081,6 +1092,37 @@ class Picker {
     /** Render output panel: prefix + format mirror the widgets; the save folder is resolved to an
      *  absolute path by the server (fallback: ComfyUI/output/<prefix> before a restart adds the route).
      *  The last saved folder comes from picks, so it is still there after reopening the workflow. */
+    /** Output folder via the server's native folder dialog (same machine as ComfyUI). The dialog answer comes back as
+     *  a filename_prefix (relative to ComfyUI/output); a folder outside output is refused, as the node would. */
+    async browseOutput() {
+        this.outBrowse.disabled = true;
+        this.outBrowse.label.textContent = "Browsing…";
+        try {
+            const res = await api.fetchApi("/alphaprime/browsedir", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prefix: String(this.w.filename_prefix?.value ?? "") }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
+            if (data.cancelled) return;
+            if (data.outside) {
+                alert(`${TITLE}: that folder is outside the ComfyUI output folder.\n\nChoose a subfolder of:\n${data.output_dir}`);
+                return;
+            }
+            if (!data.prefix) return;
+            this._outFolder = { prefix: data.prefix, folder: data.folder };
+            this.setWidget("filename_prefix", data.prefix);
+            this.outBox.value = data.prefix;
+            this.syncOutput();
+        } catch (e) {
+            alert(`${TITLE}: the folder dialog is not available (${e.message}).\n` +
+                  "It needs ComfyUI running on this machine (restart ComfyUI after updating). Type the folder in the Output box instead.");
+        } finally {
+            this.outBrowse.disabled = false;
+            this.outBrowse.label.textContent = "Browse…";
+        }
+    }
+
     syncOutput() {
         if (!this.outPanel) return;
         const prefix = String(this.w.filename_prefix?.value ?? "").trim();
@@ -1090,13 +1132,34 @@ class Picker {
         const scale = String(this.w.output_scale?.value ?? "native");
         if (this.scaleSel && this.scaleSel.value !== scale) this.scaleSel.value = scale;
         const ext = fmt.startsWith("exr") ? "exr" : "png";
+        // Path = middle-shortened to the width that is free (panel width minus label column and the fixed tail);
+        // the tail (file pattern / format) never gets clipped. The full path is the tooltip.
+        const budget = (tailLen) => {
+            const w = this.outPanel.clientWidth;
+            return w > 0 ? Math.max(24, Math.min(160, Math.floor((w - 24 - 72 - 8) / 6.7) - tailLen - 2)) : 56;
+        };
+        const setPath = (box, path, tail) => {
+            const text = shortPath(path, budget(tail.length));
+            const key = `${text}\u0000${tail}`;
+            if (box._key !== key) {
+                box._key = key;
+                const p = el("span", "sm-pth", text), t = el("span", "sm-ptail", tail);
+                box.replaceChildren(p, t);
+            }
+            box.title = tail ? `${path}\n${tail}` : path;
+        };
         const show = (folder) => {
-            const tail = `alpha_#####.${ext}${scale === "half" ? " · half size" : ""}`;
-            const text = prefix ? `${shortPath(folder)}  (${tail})` : "type an output folder above (e.g. alphaprime/shot)";
-            const full = prefix ? `${folder}\n${tail}` : text;
             this.outDir.classList.toggle("empty", !prefix);
-            if (this.outDir.textContent !== text) this.outDir.textContent = text;
-            this.outDir.title = full;
+            if (!prefix) {
+                const text = "type an output folder above (e.g. alphaprime/shot)";
+                this.outDir._key = null;
+                if (this.outDir.textContent !== text) this.outDir.textContent = text;
+                this.outDir.title = text;
+                return;
+            }
+            // Real file name: alpha_<frame, 5 digits>.<ext>, numbered from the node's first_frame (internal._save).
+            const ff = Math.max(0, parseInt(this.w.first_frame?.value ?? 1, 10) || 0);
+            setPath(this.outDir, folder, `alpha_${String(ff).padStart(5, "0")}.${ext}${scale === "half" ? " · 半分" : ""}`);
         };
         show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
         if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
@@ -1115,9 +1178,7 @@ class Picker {
         this.lastOut.hidden = !last?.dir;
         if (last?.dir) {
             const info = last.format ? `  (${last.format}${last.frames ? ` · frames ${last.first}–${last.first + last.frames - 1}` : ""})` : "";
-            const text = shortPath(last.dir) + info;
-            if (this.lastOutVal.textContent !== text) this.lastOutVal.textContent = text;
-            this.lastOutVal.title = last.dir + info;
+            setPath(this.lastOutVal, last.dir, info.trim());
         }
     }
 

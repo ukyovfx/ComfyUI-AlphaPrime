@@ -9,6 +9,20 @@ except ImportError:  # imported outside ComfyUI (pytest sets up the pack as a pa
 WEB_DIRECTORY = "./web"
 __all__ = ["WEB_DIRECTORY", "comfy_entrypoint"]
 
+
+def _prefix_for_folder(base: str, folder: str) -> str | None:
+    """Folder picked in the Browse dialog -> filename_prefix (relative to the ComfyUI output folder, "/" separators).
+    None when the folder is the output folder itself or outside it: the node only writes under ComfyUI/output."""
+    base = os.path.realpath(base)
+    folder = os.path.realpath(folder)
+    try:
+        if os.path.commonpath([base, folder]) != base:
+            return None
+    except ValueError:  # Windows: another drive has no common path
+        return None
+    rel = os.path.relpath(folder, base)
+    return None if rel == "." else rel.replace(os.sep, "/")
+
 if folder_paths is not None:
     from typing_extensions import override
 
@@ -78,6 +92,51 @@ if folder_paths is not None:
             return _web.json_response({"path": path})
     except Exception as _e:
         print(f"[AlphaPrime] browse route unavailable: {_e}")
+    try:
+        @PromptServer.instance.routes.post("/alphaprime/browsedir")
+        async def _ap_browsedir(request):
+            # Native folder dialog (same mechanism as /alphaprime/browse) for the Output folder. The node only
+            # writes under ComfyUI/output, so the dialog opens there (or in the current prefix folder) and the
+            # answer is converted back to a filename_prefix; a folder outside output is reported, not accepted.
+            import asyncio as _aio
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            base = os.path.realpath(folder_paths.get_output_directory())
+            initial = base
+            cur = str(body.get("prefix") or "").strip()
+            if cur:
+                cand = os.path.realpath(os.path.join(base, cur))
+                while cand != base and not os.path.isdir(cand):  # not rendered yet: nearest existing parent
+                    cand = os.path.dirname(cand)
+                if _prefix_for_folder(base, cand) is not None:
+                    initial = cand
+
+            def _dialog():
+                import tkinter as _tk
+                from tkinter import filedialog as _fd
+                root = _tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                try:
+                    return _fd.askdirectory(title="Select the output folder (inside ComfyUI/output)",
+                                            initialdir=initial, mustexist=False)
+                finally:
+                    root.destroy()
+
+            try:
+                picked = await _aio.get_running_loop().run_in_executor(None, _dialog)
+            except Exception as _e:
+                return _web.json_response({"error": f"native dialog unavailable: {_e}"}, status=501)
+            if not picked:
+                return _web.json_response({"cancelled": True})
+            prefix = _prefix_for_folder(base, picked)
+            if prefix is None:
+                return _web.json_response({"outside": True, "output_dir": base, "picked": picked})
+            return _web.json_response({"prefix": prefix, "folder": os.path.realpath(picked)})
+    except Exception as _e:
+        print(f"[AlphaPrime] browsedir route unavailable: {_e}")
     try:
         @PromptServer.instance.routes.post("/alphaprime/upload")
         async def _ap_upload(request):
