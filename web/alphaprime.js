@@ -165,8 +165,17 @@ const ICON = {
 
 /** filename_prefix for the next subject: shot -> shot_2 -> shot_3 (its own folder, the last subject's files stay). */
 const nextPrefix = (p) => {
+    p = String(p ?? "").trim().replace(/[\\/]+$/, "");  // "shot/" would give "shot/_2": a folder named _2 inside it
+    if (!p) return "";
     const m = /^(.*)_(\d+)$/.exec(p);
     return m ? `${m[1]}_${+m[2] + 1}` : `${p}_2`;
+};
+
+/** Output folder for one exported layer: a sibling of the current folder (so a chosen D:/shots/... stays where the
+ *  user put it), "alphaprime/<name>" when the current prefix has no parent. */
+const siblingPrefix = (prefix, name) => {
+    const m = /^(.*)[\\/][^\\/]+[\\/]*$/.exec(String(prefix ?? "").trim());
+    return m && m[1] !== "" ? `${m[1]}/${name}` : `alphaprime/${name}`;
 };
 
 /** Shorten a long path in the MIDDLE (keeps the drive/root and the last folders, which tell shots apart).
@@ -176,8 +185,9 @@ function shortPath(p, max = 56) {
     if (s.length <= max) return s;
     const sep = s.includes("\\") && !s.includes("/") ? "\\" : "/";
     const parts = s.split(/[\\/]/);
-    const head = parts[0] === "" ? sep + (parts[1] ?? "") : parts[0];  // "/home" or "C:"
-    const rest = parts.slice(parts[0] === "" ? 2 : 1);
+    const unc = parts[0] === "" && parts[1] === "" && parts.length > 3;  // \\server\share\...: keep both server and share
+    const head = unc ? `${sep}${sep}${parts[2]}${sep}${parts[3]}` : parts[0] === "" ? sep + (parts[1] ?? "") : parts[0];  // "/home" or "C:"
+    const rest = parts.slice(unc ? 4 : parts[0] === "" ? 2 : 1);
     let tail = [];
     let len = head.length + 2;  // head + sep + "…"
     for (let i = rest.length - 1; i >= 0; i--) {
@@ -546,7 +556,8 @@ class Picker {
         this.clearBtn.onclick = () => {
             // view = the loaded plate: without it a saved workflow reopens with no plate and the next Load can't tell it changed
             this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, view: this.picks.view,
-                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut };
+                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut,
+                           keys: this.picks.detect ? [this.picks.detect.frame] : undefined };  // the kept Find frame stays a keyframe
             this.parts = {};
             this.writePicks(); this.render();
         };
@@ -1164,14 +1175,14 @@ class Picker {
      *  The plate and this frame's detections stay, so the next subject is one click away. */
     newSubject() {
         const w = this.w.filename_prefix;
-        const next = nextPrefix(w.value);
+        const next = nextPrefix(w.value) || "alphaprime/shot_2";
         const kept = this.result?.info?.out_dir || w.value;
         if (!confirm(`Done with this subject?\n\nIts files stay in ${kept}.\nThe picks are cleared and the next ` +
                      `subject renders into ${next}.`)) return;
         w.value = next;
         this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt,
                        view: this.picks.view, layerNames: this.picks.layerNames, span: this.picks.span,
-                       lastOut: this.picks.lastOut };
+                       lastOut: this.picks.lastOut, keys: this.picks.detect ? [this.picks.detect.frame] : undefined };
         this.parts = {};
         this.result = null;
         this.pending = null;
@@ -1255,9 +1266,10 @@ class Picker {
             box.title = tail ? `${path}\n${tail}` : path;
         };
         const show = (folder) => {
-            this.outDir.classList.toggle("empty", !prefix);
-            if (!prefix) {
-                const text = "type an output folder above (alphaprime/shot or D:/shots/shot01)";
+            this.outDir.classList.toggle("empty", !prefix || this._outBad === prefix);
+            if (!prefix || this._outBad === prefix) {  // nothing typed, or the server refused it (relative path leaving ComfyUI/output)
+                const text = !prefix ? "type an output folder above (alphaprime/shot or D:/shots/shot01)"
+                    : "a relative folder must stay inside ComfyUI/output; use a full path (D:/shots/shot01) for anywhere else";
                 this.outDir._key = null;
                 if (this.outDir.textContent !== text) this.outDir.textContent = text;
                 this.outDir.title = text;
@@ -1271,16 +1283,24 @@ class Picker {
         };
         // Before the server answers: an absolute prefix is its own folder, a relative one sits under ComfyUI/output.
         show(this._outFolder?.prefix === prefix ? this._outFolder.folder : isAbsPath(prefix) ? prefix : `ComfyUI/output/${prefix}`);
-        if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {
+        // Ask the server for the real folder (debounced). A prefix typed while a request is in flight is picked up by the
+        // syncOutput that follows it; a prefix the server could not answer (_outAsked) is not asked again, so a missing
+        // route (before the ComfyUI restart) cannot loop.
+        if (prefix && this._outFolder?.prefix !== prefix && this._outAsked !== prefix && !this._outFetching) {
             clearTimeout(this._outTimer);
             this._outTimer = setTimeout(async () => {
+                if (this.destroyed) return;
                 this._outFetching = true;
+                let d = null;
                 try {
                     const r = await api.fetchApi(`/alphaprime/outputinfo?prefix=${encodeURIComponent(prefix)}`);
-                    const d = r.ok ? await r.json() : null;
-                    if (d?.folder) { this._outFolder = { prefix, folder: d.folder }; this.syncOutput(); }
+                    d = r.ok ? await r.json() : null;
                 } catch { /* route missing until restart: the ComfyUI/output/<prefix> fallback stays */ }
                 this._outFetching = false;
+                this._outAsked = prefix;
+                if (d?.folder) this._outFolder = { prefix, folder: d.folder };
+                else if (d && "folder" in d) this._outBad = prefix;  // answered, but no folder: the node refuses this prefix
+                if (!this.destroyed) this.syncOutput();
             }, 250);
         }
         const last = this.picks.lastOut;
@@ -1294,7 +1314,7 @@ class Picker {
     goMode(m) {
         if (m === "plate") this.stopPlay();  // scrub/transport are hidden there; don't play blind
         this.mode = m;
-        this.tab = m === "render" && this.result ? "result" : "pick";
+        this.tab = m === "render" && (this.result || this.pending) ? "result" : "pick";
         this.render();
     }
 
@@ -1971,7 +1991,11 @@ class Picker {
                 e.stopPropagation();
                 this.selectSubject(p, subs, at);
                 const name = this.layerName(p).replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || `layer_${p.id + 1}`;
-                if (this.w.filename_prefix) { this.w.filename_prefix.value = `alphaprime/${name}`; if (this.outBox) this.outBox.value = this.w.filename_prefix.value; }
+                if (this.w.filename_prefix) {
+                    this.w.filename_prefix.value = siblingPrefix(this.w.filename_prefix.value, name);
+                    if (this.outBox) this.outBox.value = this.w.filename_prefix.value;
+                    this.syncOutput();
+                }
                 this.queue(false);
             };
             const del = el("button", "sm-del", "×");
@@ -2295,8 +2319,7 @@ class Picker {
         // CPU and reports again (its report has edge_colour): until then say it is still working, not a finished result.
         if (info.edge_colour == null && (this.w.edge_colour?.value ?? "off") !== "off") {
             this.pending = info;
-            this.tab = "result";
-            if (this.mode !== "plate") this.mode = "render";
+            if (this.mode !== "plate") { this.tab = "result"; this.mode = "render"; }  // the Plate screen stays on its own view
             this.render();
             return;
         }
@@ -2306,8 +2329,9 @@ class Picker {
         // instead of stalling on each frame's fetch. Stops if a newer result replaces this one.
         const res = this.result;
         (async () => { for (const it of res.previews) { if (this.result !== res) return; await this.ensurePreview(it); } })();
-        this.tab = "result";
-        if (this.mode !== "plate") this.mode = "render";  // a run from ComfyUI's own Queue button must land on the Render screen too
+        // a run from ComfyUI's own Queue button must land on the Render screen too (not when the user is on Plate:
+        // goMode("render") picks the Result tab by itself when they get there)
+        if (this.mode !== "plate") { this.tab = "result"; this.mode = "render"; }
         this.stopPlay();
         const badge = (label, value, cls) => el("span", `sm-badge ${cls}`, `${label} ${value}`);
         const kids = [];

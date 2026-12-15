@@ -141,6 +141,19 @@ def test_keyframe_markers_recorded_on_select_and_find():
     assert 'el("i", isT ? "key tgt" : "key")' in js
 
 
+def test_output_info_lookup_cannot_loop_or_go_stale():
+    """Saves-to lookup: a prefix typed during a request is re-asked after it, a refused/unanswered prefix is not asked
+    again (no 250 ms retry loop), and a refused relative prefix is shown as such instead of a made-up folder."""
+    assert "this._outAsked !== prefix" in js and "this._outFetching = false;\n                this._outAsked = prefix;" in js
+    assert "this._outBad = prefix" in js and "must stay inside ComfyUI/output" in js
+
+
+def test_layer_export_keeps_chosen_folder():
+    """Exporting one layer must not throw away an absolute output folder: it goes to a sibling folder."""
+    assert "const siblingPrefix" in js and "siblingPrefix(this.w.filename_prefix.value, name)" in js
+    assert 'filename_prefix.value = `alphaprime/${name}`' not in js
+
+
 def test_picks_keys_written_by_js():
     """node.py reads these keys from the picks JSON; the picker must write each one."""
     read = set(re.findall(r'p\[\"(\w+)\"\]', node_py)) | set(re.findall(r'p\.get\(\"(\w+)\"', node_py))
