@@ -502,9 +502,24 @@ class Picker {
         this.build();
         this.restore();
         // a run that fails or is cancelled during edge colour must not stay on "still working"
-        this.onStop = () => { if (this.pending) { this.pending = null; this.render(); } };
+        // (the matte is already saved by then: show Final's result with a note instead of nothing)
+        this.onStop = () => {
+            const out = this._pendingOut;
+            this._pendingOut = null; this._run = null;
+            if (!this.pending) return;
+            this.pending = null;
+            if (out) this.showResult(out, true); else this.render();
+        };
         api.addEventListener("execution_error", this.onStop);
         api.addEventListener("execution_interrupted", this.onStop);
+        // ComfyUI caches a node whose inputs did not change and then sends NO result for it: a Render repeated with the
+        // same picks (typically the first one after a reload, when the in-memory result is gone) used to show nothing.
+        this.onCached = (e) => {
+            if (!(e.detail?.nodes || []).map(String).includes(String(this.node.id))) return;
+            const run = this._run; this._run = null;
+            this.reshowSaved(run ? (run.preview ? "preview" : "full") : null);
+        };
+        api.addEventListener("execution_cached", this.onCached);
     }
 
     /** Node deleted: stop playback and drop the global listeners / observer (they would keep this picker alive and redraw it forever). */
@@ -512,6 +527,7 @@ class Picker {
         this.stopPlay();
         api.removeEventListener("execution_error", this.onStop);
         api.removeEventListener("execution_interrupted", this.onStop);
+        api.removeEventListener("execution_cached", this.onCached);
         this.resizeObs?.disconnect();
         clearTimeout(this._outTimer);
         clearTimeout(this._noteTimer);
@@ -629,7 +645,8 @@ class Picker {
         this.clearBtn.onclick = () => {
             // view = the loaded plate: without it a saved workflow reopens with no plate and the next Load can't tell it changed
             this.picks = { cuts: [], adds: [], others: [], detect: this.picks.detect, prompt: this.picks.prompt, view: this.picks.view,
-                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut };
+                           layerNames: this.picks.layerNames, span: this.picks.span, lastOut: this.picks.lastOut,
+                           lastResult: this.picks.lastResult };
             // No `keys`: clearing the picks removes every keyframe marker (the next Find/selection records its own).
             this.parts = {};
             this.writePicks(); this.render();
@@ -1563,6 +1580,11 @@ class Picker {
         if (this.pruneKeys()) this.w.picks.value = JSON.stringify(this.picks);  // saved keyframe leftovers (no subject / no plate), no undo step
         if (!this.info) return this.render();
         this.slider.max = this.info.frames - 1;
+        // The last result comes back with the workflow (Render tab, QC badges, preview): its previews are temp files
+        // that load when the Result tab opens (gone after a ComfyUI restart: the hint says so).
+        this.pending = null; this._pendingOut = null;
+        const saved = this.savedResult(null);
+        if (saved) this.setResult(saved.info, saved.previews, false); else this.result = null;
         await this.restoreDetections();
         this.seek(this.picks.target?.frame ?? this.picks.detect?.frame ?? 0);
     }
@@ -1947,7 +1969,7 @@ class Picker {
             others.push(o);
         }
         return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames,
-                 span: old.span, lastOut: old.lastOut, keys: old.keys, finds: old.finds, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
+                 span: old.span, lastOut: old.lastOut, lastResult: old.lastResult, keys: old.keys, finds: old.finds, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -2058,6 +2080,7 @@ class Picker {
         if (!preview && readNotify().sound) audioCtx();  // the Render click is the user gesture that lets the chime play later
         const r = this.w.render;
         r.value = preview ? "preview chunk" : "full shot";
+        this._run = { preview: !!preview };  // lets a cached run (no report) show the matching saved result
         try {
             await app.queuePrompt(0, 1);
             // queuePrompt can return before the graph is serialized (when the frontend is still sending an earlier
@@ -2575,35 +2598,85 @@ class Picker {
         this.hint.style.background = inside ? "" : "#4a3514e6";
         this.hint.textContent = inside
             ? `${range} · ${q.mode} · drag to wipe · ${key}` + (q.out_dir ? ` · saved: ${q.out_dir}` : "")
+              + (res.cached ? " · nothing changed since this render" : "")
             : `Frame ${this.num(this.frame)} is outside this render (${range}). Showing the nearest rendered frame.` +
               (kind === "preview" ? " Render to do the rest." : "");
     }
 
-    showResult(output) {
-        const info = output?.pro_alpha?.[0];
+    /** Remember the last result in the picks (they ride along in the workflow): info + the preview file names, packed
+     *  small. Without it a reloaded page has no result, and a Render whose inputs did not change is served from
+     *  ComfyUI's cache with NO report at all, so nothing would show. One entry per kind (Preview / full Render). */
+    saveResult(info, previews) {
+        const kind = /_preview$/.test(info.out_dir || "") ? "preview" : "full";
+        const sub = previews[0]?.plate?.subfolder;
+        const flat = previews.every((p) => p?.plate && p.comp && p.alpha && p.plate.type === "temp" && p.plate.subfolder === sub);
+        const pv = flat ? previews.map((p) => [p.frame, p.plate.filename, p.comp.filename, p.alpha.filename]) : [];
+        this.picks.lastResult = { ...(this.picks.lastResult || {}), [kind]: { info, sub, pv }, last: kind };
+        this.w.picks.value = JSON.stringify(this.picks);  // no undo step: a record of what ran, not an edit
+        this.node.setDirtyCanvas?.(true, true);
+    }
+
+    /** The saved result of `kind` ("full" / "preview"; null or missing = the most recent one) as {info, previews}. */
+    savedResult(kind) {
+        const lr = this.picks.lastResult;
+        const e = lr?.[kind && lr[kind] ? kind : lr?.last];
+        if (!e?.info) return null;
+        const previews = (e.pv || []).map(([frame, plate, comp, alpha]) => {
+            const f = (filename) => ({ filename, subfolder: e.sub, type: "temp" });
+            return { frame, plate: f(plate), comp: f(comp), alpha: f(alpha) };
+        });
+        return { info: e.info, previews };
+    }
+
+    /** A Render finished without a report (ComfyUI served it from its cache): show the saved result again. */
+    reshowSaved(kind) {
+        const r = this.savedResult(kind);
+        if (!r) return;
+        this.pending = null; this._pendingOut = null;
+        this.setResult(r.info, r.previews, true, true);
+    }
+
+    /** `force`: edge colour did not finish (error / cancel): the matte is saved, so show it with a note. */
+    showResult(output, force = false) {
+        let info = output?.pro_alpha?.[0];
         if (!info) return;
+        this._run = null;  // a report arrived: this Render was not a cached one
         if (info.out_dir) {  // remember where it went: shown on the Render screen even after a reload
             const last = { dir: info.out_dir, format: info.format, first: info.first_frame, frames: info.frames };
             if (JSON.stringify(this.picks.lastOut) !== JSON.stringify(last)) { this.picks.lastOut = last; this.writePicks(); }
         }
         // Final reports first, when the matte is saved. With edge colour on, EdgeColour then runs for minutes on the
         // CPU and reports again (its report has edge_colour): until then say it is still working, not a finished result.
-        if (info.edge_colour == null && (this.w.edge_colour?.value ?? "off") !== "off") {
+        if (!force && info.edge_colour == null && (this.w.edge_colour?.value ?? "off") !== "off") {
             this.pending = info;
+            this._pendingOut = output;
             if (this.mode !== "plate") { this.tab = "result"; this.mode = "render"; }  // the Plate screen stays on its own view
             this.render();
             return;
         }
-        this.pending = null;
-        this.result = { info, previews: output.previews || [], view: this.result?.view || "alpha" };
-        // Preload every preview (one at a time, no request flood) so Result playback runs at full rate
-        // instead of stalling on each frame's fetch. Stops if a newer result replaces this one.
+        this.pending = null; this._pendingOut = null;
+        if (force) info = { ...info, edge_colour: "failed", edge_note: "Edge colour did not finish. The matte is saved; the rgba_ files may be missing." };
+        const previews = output.previews || [];
+        this.saveResult(info, previews);
+        this.setResult(info, previews, true);
+        if (!/_preview$/.test(info.out_dir || "")) this.notifyDone(info);  // a full Render only; Preview stays quiet
+    }
+
+    /** Make `info` + `previews` the current result (QC badges, view switch). show: also go to the Render screen / Result
+     *  tab and jump to its first frame (a restore after reload only fills the state: the screen stays where it is).
+     *  cached: it is the saved result of an unchanged Render (the hint says so). */
+    setResult(info, previews, show, cached = false) {
+        this.result = { info, previews, view: this.result?.view || "alpha", cached };
         const res = this.result;
-        (async () => { for (const it of res.previews) { if (this.result !== res) return; await this.ensurePreview(it); } })();
-        // a run from ComfyUI's own Queue button must land on the Render screen too (not when the user is on Plate:
-        // goMode("render") picks the Result tab by itself when they get there)
-        if (this.mode !== "plate") { this.tab = "result"; this.mode = "render"; }
-        this.stopPlay();
+        if (show) {
+            // Preload every preview (one at a time, no request flood) so Result playback runs at full rate
+            // instead of stalling on each frame's fetch. Stops if a newer result replaces this one.
+            (async () => { for (const it of res.previews) { if (this.result !== res) return; await this.ensurePreview(it); } })();
+            // a run from ComfyUI's own Queue button must land on the Render screen too (not when the user is on Plate:
+            // goMode("render") picks the Result tab by itself when they get there)
+            if (this.mode !== "plate") { this.tab = "result"; this.mode = "render"; }
+            this.stopPlay();
+        }
         const badge = (label, value, cls) => el("span", `sm-badge ${cls}`, `${label} ${value}`);
         const kids = [];
         // Flicker and soft edge are measured against LTX alone: meaningless when LTX barely matted the subject.
@@ -2646,8 +2719,7 @@ class Picker {
         }
         this.qc.replaceChildren(...kids);
         this.updateViewTog();
-        this.seek(info.first_frame - (this.info?.first_frame ?? 1));
-        if (!/_preview$/.test(info.out_dir || "")) this.notifyDone(info);  // a full Render only; Preview stays quiet
+        if (show) this.seek(info.first_frame - (this.info?.first_frame ?? 1)); else this.render();
     }
 }
 

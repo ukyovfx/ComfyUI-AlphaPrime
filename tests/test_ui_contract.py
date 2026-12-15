@@ -281,7 +281,7 @@ const js = fs.readFileSync(src, "utf8");
 const fn = (name) => { const m = new RegExp(`^    (?:async )?${name}\\(.*?\\) \\{\\n[\\s\\S]*?\\n    \\}\\n`, "m").exec(js); if (!m) throw new Error("missing " + name); return m[0]; };
 const top = (re) => { const m = re.exec(js); if (!m) throw new Error("missing " + re); return m[0]; };
 const helpers = top(/const keyOf = [^\n]*\n/) + top(/function targetIdFor[\s\S]*?\n\}\n/);
-const body = ["shownSubjects", "deleteLayer", "noteKey", "noteFind", "dropFound", "removeKey", "pruneKeys", "setSpan", "keyframeSets", "jumpKey"].map(fn).join("\n");
+const body = ["shownSubjects", "deleteLayer", "noteKey", "noteFind", "dropFound", "removeKey", "pruneKeys", "setSpan", "keyframeSets", "jumpKey", "saveResult", "savedResult"].map(fn).join("\n");
 const Picker = new Function(`${helpers}\nreturn class P {\n${body}\n};`)();
 const box = (x) => [x, 0.5, 0.2, 0.4];
 const sub = (id, x, file) => ({ id, box: box(x), mask: { filename: file } });
@@ -360,6 +360,20 @@ p.picks.target = { id: 0, frame: 10, box: box(0.5) };
 p.frame = 10; p.jumpKey(1); p.frame = 20; p.jumpKey(1); p.frame = 30; p.jumpKey(1);
 p.frame = 30; p.jumpKey(-1); p.frame = 10; p.jumpKey(-1);
 check("jump: next/prev over keys and finds", went.join() === "20,30,20");
+// 10) the last result is kept in the picks: it survives a page reload, and a cached Render (no report) can show it again
+p = mk(); p.w = { picks: { value: "" } }; p.node = {};
+const pv = (f) => ({ frame: f, plate: { filename: `sm_x_${f}_plate.jpg`, subfolder: "s", type: "temp" },
+                     comp: { filename: `sm_x_${f}_comp.jpg`, subfolder: "s", type: "temp" }, alpha: { filename: `sm_x_${f}_alpha.jpg`, subfolder: "s", type: "temp" } });
+check("result: nothing saved = null", p.savedResult(null) === null);
+p.saveResult({ out_dir: "/o/shot", frames: 49, first_frame: 1001 }, [pv(0), pv(24), pv(48)]);
+const back = p.savedResult(null);
+check("result: saved and read back", back && back.previews.length === 3 && back.previews[1].alpha.filename === "sm_x_24_alpha.jpg"
+  && back.previews[1].alpha.type === "temp" && back.previews[1].alpha.subfolder === "s" && back.info.first_frame === 1001);
+p.saveResult({ out_dir: "/o/shot_preview", frames: 49, first_frame: 1001 }, [pv(0)]);
+check("result: Preview and full Render kept apart", p.savedResult("full").info.out_dir === "/o/shot" && p.savedResult("preview").previews.length === 1
+  && p.savedResult(null).info.out_dir === "/o/shot_preview");
+const reloaded = mk(); reloaded.picks = JSON.parse(p.w.picks.value);
+check("result: survives a reload (picks JSON round trip)", reloaded.savedResult("full")?.previews.length === 3);
 console.log(JSON.stringify(out));
 """
 
@@ -447,10 +461,25 @@ def test_discord_webhook_validator_and_js_agree():
     assert got == list(_WEBHOOKS.values()), f"JS DISCORD_RE disagrees with the server validator: {got}"
 
 
+def test_result_survives_reload_and_cached_render():
+    """After a page reload the result must come back, and a Render that ComfyUI serves from its cache (same inputs:
+    no report is sent at all) must show the saved result instead of nothing."""
+    restore = js.split("    async restore() {", 1)[1].split("\n    }\n", 1)[0]
+    assert "this.savedResult(null)" in restore and "this.setResult(" in restore, "restore() must bring the saved result back"
+    show = js.split("    showResult(output, force = false) {", 1)[1].split("\n    }\n", 1)[0]
+    assert "this.saveResult(info, previews)" in show, "a finished result must be recorded in the picks"
+    assert show.index("this.pending = info;") < show.index("this.saveResult("), "the edge-colour pending report must not be saved as a result"
+    assert 'api.addEventListener("execution_cached", this.onCached)' in js and 'removeEventListener("execution_cached", this.onCached)' in js
+    assert "this.reshowSaved(" in js.split("this.onCached = ", 1)[1].split("\n        };\n", 1)[0]
+    assert "this._run = { preview: !!preview }" in js.split("    async queue(preview) {", 1)[1].split("\n    }\n", 1)[0]
+    for keep in ("lastResult: this.picks.lastResult", "lastResult: old.lastResult"):
+        assert keep in js, f"{keep}: Clear picks / re-Find must not drop the saved result"
+
+
 def test_render_notification_wiring():
     """Full Render notifies (chime / Discord) once, from the final report only; Preview never does; the Render click
     unlocks audio; the webhook lives in localStorage, never in the workflow widgets."""
-    body = js.split("    showResult(output) {", 1)[1].split("\n    }\n", 1)[0]
+    body = js.split("    showResult(output, force = false) {", 1)[1].split("\n    }\n", 1)[0]
     assert '!/_preview$/.test(info.out_dir || "")) this.notifyDone(info);' in body, "Preview must not notify"
     assert body.index("this.pending = info;") < body.index("this.notifyDone(info)"), "the pending (edge colour) report must not notify"
     assert "audioCtx()" in js.split("    async queue(preview) {", 1)[1].split("\n    }\n", 1)[0]
