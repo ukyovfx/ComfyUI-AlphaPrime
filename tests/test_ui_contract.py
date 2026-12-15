@@ -223,6 +223,76 @@ def test_clearing_picks_removes_every_keyframe_marker():
     assert "this.picks.keys" in body, "deleteLayer must drop the keyframe markers of what it deleted"
 
 
+_STATE_JS = r"""
+const src = process.argv[1];  // node -e <code> <file>: the file is argv[1]
+const fs = require("fs");
+const js = fs.readFileSync(src, "utf8");
+const fn = (name) => { const m = new RegExp(`^    (?:async )?${name}\\(.*?\\) \\{\\n[\\s\\S]*?\\n    \\}\\n`, "m").exec(js); if (!m) throw new Error("missing " + name); return m[0]; };
+const top = (re) => { const m = re.exec(js); if (!m) throw new Error("missing " + re); return m[0]; };
+const helpers = top(/const keyOf = [^\n]*\n/) + top(/function targetIdFor[\s\S]*?\n\}\n/);
+const body = ["shownSubjects", "deleteLayer", "noteKey", "pruneKeys", "setSpan"].map(fn).join("\n");
+const Picker = new Function(`${helpers}\nreturn class P {\n${body}\n};`)();
+const box = (x) => [x, 0.5, 0.2, 0.4];
+const sub = (id, x, file) => ({ id, box: box(x), mask: { filename: file } });
+const mk = () => {
+  const p = new Picker();
+  Object.assign(p, { info: { frames: 100 }, frame: 0, maskHidden: false, layerHidden: new Set(), parts: {}, hoverId: null,
+    frameSubjects: {}, subjects: [], picks: { cuts: [], adds: [], others: [] }, writePicks() {}, render() {} });
+  return p;
+};
+const visibleKeys = (p) => (p.picks.target ? [...new Set([...(p.picks.keys || []), p.picks.target.frame])] : []);
+const out = [];
+const check = (name, cond) => { out.push([name, !!cond]); };
+// 1) delete the target layer on its own frame -> no marker left
+let p = mk();
+let a = [sub(0, 0.3, "a0"), sub(1, 0.7, "a1")];
+p.frameSubjects[10] = a; p.subjects = a; p.picks.detect = { frame: 10, subjects: a };
+p.frame = 10; p.picks.target = { id: 1, frame: 10, box: a[1].box }; p.noteKey(10);
+p.deleteLayer(a[1], 10);
+check("own frame: target gone", !p.picks.target); check("own frame: no key markers", visibleKeys(p).length === 0 && p.picks.keys === undefined);
+// 2) target picked on frame 10, user scrubs to frame 40 (Shift+Find set), deletes the lit chip there
+p = mk();
+a = [sub(0, 0.3, "a0"), sub(1, 0.7, "a1")];
+const b = [sub(0, 0.31, "b0"), sub(1, 0.69, "b1")];
+p.frameSubjects[10] = a; p.frameSubjects[40] = b; p.subjects = a; p.picks.detect = { frame: 10, subjects: a };
+p.picks.target = { id: 1, frame: 10, box: a[1].box }; p.noteKey(10); p.noteKey(40);
+p.frame = 40;
+p.deleteLayer(b[1], 40);
+check("off frame: target gone", !p.picks.target); check("off frame: no key markers", visibleKeys(p).length === 0 && p.picks.keys === undefined);
+// 3) deleting a NON-target layer keeps the pick and its marker
+p = mk();
+a = [sub(0, 0.3, "a0"), sub(1, 0.7, "a1")];
+p.frameSubjects[10] = a; p.subjects = a; p.picks.detect = { frame: 10, subjects: a };
+p.picks.target = { id: 1, frame: 10, box: a[1].box }; p.noteKey(10); p.frame = 10;
+p.deleteLayer(a[0], 10);
+check("other layer: target kept", p.picks.target?.id === 1); check("other layer: marker kept", visibleKeys(p).join() === "10");
+// 4) All button (setSpan null) never touches keys/target
+p.picks.span = { in: 5, out: 9 }; p.setSpan(null);
+check("All: span reset only", p.picks.span === undefined && p.picks.target && visibleKeys(p).join() === "10");
+// 5) prune: no target -> no keys; keys outside the plate dropped
+p = mk(); p.picks.keys = [3, 4];
+check("prune: no target drops keys", p.pruneKeys() === true && p.picks.keys === undefined);
+p = mk(); p.picks.target = { id: 0, frame: 3, box: box(0.5) }; p.picks.keys = [3, 500, -1];
+p.pruneKeys(); check("prune: out of range dropped", p.picks.keys.join() === "3");
+console.log(JSON.stringify(out));
+"""
+
+
+def test_keyframe_marker_state_transitions():
+    """State transitions of the keyframe markers, run on the picker's REAL methods under node (skipped without node):
+    delete the target layer on its frame / on another frame, delete another layer, All, prune."""
+    import json, shutil, subprocess
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    r = subprocess.run([node, "-e", _STATE_JS, str(root/'web/alphaprime.js')], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    results = json.loads(r.stdout.strip().splitlines()[-1])
+    bad = [n for n, ok in results if not ok]
+    assert not bad and len(results) >= 9, f"failed state checks: {bad}"
+
+
 def test_all_button_only_resets_span_and_goes_through_undo():
     """All = back to the full span: it must not touch picks/keys, and it must be an undoable write."""
     body = js.split("    setSpan(which) {", 1)[1].split("\n    }\n", 1)[0]

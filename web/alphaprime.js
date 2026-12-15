@@ -399,6 +399,17 @@ function capDetections(list, keep = null) {
 /** Stable key of a detection across re-Finds: its temp mask filename (unique per detect run). */
 const keyOf = (p) => p?.mask?.filename || `d${p?.id}`;
 
+/** Id of the detection in `subs` that is the target when looking at `frame`: on the pick frame its own id, anywhere else
+ *  the subject nearest the target's box (ids only mean something on their own frame). null for a clicked-point target
+ *  (no box) or when nothing matches. The viewer's highlighted chip and deleteLayer must agree, so both call this. */
+function targetIdFor(target, subs, frame) {
+    if (!target?.box) return null;
+    if (!subs || frame === target.frame) return target.id;
+    const tb = target.box;
+    const cost = (p) => Math.hypot(p.box[0] - tb[0], p.box[1] - tb[1]) + Math.abs(p.box[3] - tb[3]);
+    return [...subs].sort((a, b) => cost(a) - cost(b))[0]?.id ?? null;
+}
+
 /** Collapsible "About" section at the bottom of the node: what it does, who made it, the license. */
 function aboutPanel() {
     const a = el("a", "sm-btn", "AlphaPrime on GitHub");
@@ -1950,6 +1961,13 @@ class Picker {
      *  subject and mean nothing without it. Undo (Ctrl+Z) restores via writePicks. */
     deleteLayer(p, at) {
         const k = keyOf(p);
+        // Is this chip the target? Decide BEFORE dropping it, with the same rule the viewer uses to light the chip. Off the
+        // pick frame the chip comes from the nearest stored set, so `t.frame === at` alone missed it: the target (and every
+        // keyframe marker) survived the delete of the very roto the user was looking at (root cause of the repeat bug).
+        const t0 = this.picks.target;
+        const shown = this.shownSubjects().subs;
+        const isTarget = !!t0?.box && (shown?.some((q) => keyOf(q) === k) ? targetIdFor(t0, shown, this.frame) === p.id
+                                                                         : t0.frame === at && t0.id === p.id);
         const drop = (arr) => (arr || []).filter((q) => keyOf(q) !== k);
         if (this.frameSubjects?.[at]) this.frameSubjects[at] = drop(this.frameSubjects[at]);
         const d = this.picks.detect;
@@ -1961,8 +1979,7 @@ class Picker {
         this.layerHidden.delete(k);
         if (this.picks.layerNames) delete this.picks.layerNames[k];
         if (this.hoverId === p.id) this.hoverId = null;
-        const t = this.picks.target;
-        if (t?.box && t.frame === at && t.id === p.id) {
+        if (isTarget) {
             delete this.picks.target;
             this.picks.cuts = []; this.picks.adds = []; this.picks.others = [];
             this.parts = {};
@@ -2149,13 +2166,8 @@ class Picker {
         // This frame's detections (Shift+Find stores one set per frame), not only the pick frame's: scrubbing
         // must not blank the boxes and masks.
         const { subs, at: subsAt } = this.shownSubjects();
-        let tid = this.picks.target?.box ? this.picks.target.id : null;
-        if (subs && this.picks.target?.box && this.frame !== this.picks.target.frame) {
-            // Off the pick frame ids mean nothing: the subject nearest the target's box is the target.
-            const tb = this.picks.target.box;
-            const cost = (p) => Math.hypot(p.box[0] - tb[0], p.box[1] - tb[1]) + Math.abs(p.box[3] - tb[3]);
-            tid = [...subs].sort((a, b) => cost(a) - cost(b))[0]?.id ?? null;
-        }
+        // Off the pick frame ids mean nothing: the subject nearest the target's box is the target.
+        const tid = targetIdFor(this.picks.target, subs, this.frame);
         // Shift-added detections are part of the target matte, not separate subjects: no own box/overlay/chip.
         const mergedIds = new Set((this.picks.adds || []).filter((a) => a.frame === this.frame)
             .flatMap((a) => a.mergedIds || []));
