@@ -43,6 +43,38 @@ def test_prefix_for_folder():
         assert f(base, os.path.join(base, "..", "elsewhere")) is None
 
 
+def _load_fns(src, names):
+    import ast, os
+    ns = {"os": os}
+    for n in ast.parse(src).body:
+        if isinstance(n, ast.FunctionDef) and n.name in names:
+            exec(compile(ast.Module([n], []), "internal", "exec"), ns)
+    return [ns[k] for k in names]
+
+
+def test_file_name_stem_and_digits():
+    """The picker's File name box mirrors internal._stem/_digits (what the node really writes)."""
+    stem, digits = _load_fns(py, ["_stem", "_digits"])
+    assert stem("alpha") == "alpha"
+    assert stem("  my shot ") == "my_shot"
+    assert stem("") == "alpha" and stem(None) == "alpha" and stem("...") == "alpha"
+    assert stem("../x/y") == "_x_y"
+    assert "/" not in stem("a/b") and "\\" not in stem("a\\b")
+    assert len(stem("x" * 200)) == 64
+    assert digits(4) == 4 and digits(0) == 1 and digits(99) == 8 and digits("x") == 5 and digits(None) == 5
+
+
+def test_file_name_widgets_wired_both_sides():
+    """file_prefix / frame_digits: node input -> Final/EdgeColour input -> _save; the JS keeps the same clamps."""
+    for k in ("file_prefix", "frame_digits"):
+        assert f'.Input("{k}"' in node_py and f'.Input("{k}"' in py, k
+        assert f"this.w.{k}" in js, k
+    assert "file_prefix=file_prefix, frame_digits=frame_digits" in node_py
+    assert "frame_digits=frame_digits" in node_py.split("AlphaPrime_EdgeColour")[1]
+    assert 'replace(/[^A-Za-z0-9._-]/g, "_")' in js and "Math.max(1, Math.min(8, v))" in js
+    assert 're.sub(r"[^A-Za-z0-9._-]", "_"' in py and "max(1, min(8, int(n)))" in py
+
+
 def test_picks_keys_written_by_js():
     """node.py reads these keys from the picks JSON; the picker must write each one."""
     read = set(re.findall(r'p\[\"(\w+)\"\]', node_py)) | set(re.findall(r'p\.get\(\"(\w+)\"', node_py))

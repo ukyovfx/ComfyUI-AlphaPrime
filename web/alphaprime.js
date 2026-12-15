@@ -188,6 +188,12 @@ function shortPath(p, max = 56) {
     return out;
 }
 
+/** File-name stem as the server will store it (internal._stem): letters, digits . _ - only, never empty. */
+const cleanStem = (s) => String(s ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+|\.+$/g, "").slice(0, 64) || "alpha";
+/** Frame-number padding as the server clamps it (internal._digits): 1..8, default 5. */
+const cleanDigits = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(1, Math.min(8, v)) : 5; };
+const DIGIT_CHOICES = [3, 4, 5, 6, 7, 8];
+
 /** Shortest readable label for a canvas tag: the layer name, hard-clipped (full names live in the layer chips). */
 const shortTag = (s) => (s.length > 14 ? s.slice(0, 13) + "…" : s);
 
@@ -555,8 +561,9 @@ class Picker {
         this.formatSel.onchange = () => { if (this.w.format) this.w.format.value = this.formatSel.value; this.syncOutput(); };
         this.scaleSel = el("select", "sm-select");
         this.scaleSel.title = "Output resolution: 原寸 = plate size · 半分 = half width/height";
+        this.scaleOpts = {};
         for (const [v, t] of [["native", "原寸"], ["half", "半分"]]) {
-            const o = el("option", null, t); o.value = v; this.scaleSel.append(o);
+            const o = el("option", null, t); o.value = v; this.scaleSel.append(o); this.scaleOpts[v] = o;
         }
         for (const ev of ["pointerdown", "mousedown"]) this.scaleSel.addEventListener(ev, (e) => e.stopPropagation());
         this.scaleSel.onchange = () => { if (this.w.output_scale) this.w.output_scale.value = this.scaleSel.value; this.syncOutput(); };
@@ -574,6 +581,28 @@ class Picker {
         fmtPair.firstChild.style.flexBasis = "72px";  // same label column as Output / Saves to
         scalePair.append(el("span", "sm-outlabel", "Resolution"), this.scaleSel);
         fmtRow.append(fmtPair, scalePair);
+        // File name: <prefix>_<frame>.<ext>. Prefix and zero-padding are node widgets (file_prefix / frame_digits).
+        this.stemBox = el("input", "sm-input");
+        this.stemBox.placeholder = "alpha";
+        this.stemBox.maxLength = 64;
+        this.stemBox.title = "File name prefix: files are written as <prefix>_<frame>.exr / .png (letters, digits . _ - only)";
+        this.stemBox.value = this.w.file_prefix?.value ?? "alpha";
+        for (const ev of ["keydown", "keyup", "keypress"]) this.stemBox.addEventListener(ev, (e) => e.stopPropagation());
+        this.stemBox.addEventListener("input", () => {
+            if (this.w.file_prefix) this.w.file_prefix.value = cleanStem(this.stemBox.value);
+            this.syncOutput();
+        });
+        this.stemBox.addEventListener("change", () => { this.stemBox.value = cleanStem(this.stemBox.value); this.syncOutput(); });
+        const stemWrap = el("div", "sm-outbox"); stemWrap.append(this.stemBox);
+        this.digitsSel = el("select", "sm-select");
+        this.digitsSel.title = "Frame number padding: 4 digits = alpha_1001.exr, 5 digits = alpha_01001.exr";
+        for (const n of DIGIT_CHOICES) {
+            const o = el("option", null, `${n} digits`); o.value = String(n); this.digitsSel.append(o);
+        }
+        for (const ev of ["pointerdown", "mousedown"]) this.digitsSel.addEventListener(ev, (e) => e.stopPropagation());
+        this.digitsSel.onchange = () => { if (this.w.frame_digits) this.w.frame_digits.value = cleanDigits(this.digitsSel.value); this.syncOutput(); };
+        const nameRow = el("div", "sm-outrow");
+        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap, this.digitsSel);
         // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-pathrow");
@@ -584,7 +613,7 @@ class Picker {
         const outFoot = el("div", "sm-outfoot");
         outFoot.append(savesRow, this.lastOut);
         this.outPanel = el("div", "sm-outpanel");
-        this.outPanel.append(outRow, fmtRow, outFoot);
+        this.outPanel.append(outRow, nameRow, fmtRow, outFoot);
         this.actions = el("div", "sm-actions");
         // Preset select lives on the Render screen: it is a quality/output choice, not part of picking.
         const sel = el("select", "sm-select"); this.presetSel = sel;
@@ -677,7 +706,7 @@ class Picker {
         // Min height only, no max: the frontend gives the panel all spare node height, so it grows/shrinks when the
         // node is resized. (Never derive the height from node.size ourselves: the node grows to fit -> feedback loop.)
         this.widget = this.node.addDOMWidget("pro_alpha_ui", "sm-ui", root, {
-            serialize: false, hideOnZoom: false, getMinHeight: () => 620,
+            serialize: false, hideOnZoom: false, getMinHeight: () => 660,
         });
         // The frontend's side panel (Parameters / app mode) draws a copy of each widget and writes ITS width into
         // widget.width; the canvas then sizes our panel to that (~265 px) instead of the node. Always use node width.
@@ -688,6 +717,8 @@ class Picker {
         hideWidget(this.w.filename_prefix);  // shown as outBox in the Render output panel instead
         hideWidget(this.w.format);  // shown as the format select next to it
         hideWidget(this.w.output_scale);  // shown as the resolution select next to that
+        hideWidget(this.w.file_prefix);  // shown as the File name box
+        hideWidget(this.w.frame_digits);  // shown as the digits select next to it
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -1132,6 +1163,27 @@ class Picker {
         const scale = String(this.w.output_scale?.value ?? "native");
         if (this.scaleSel && this.scaleSel.value !== scale) this.scaleSel.value = scale;
         const ext = fmt.startsWith("exr") ? "exr" : "png";
+        // Resolution labels carry the real size once the plate is loaded (半分 = floor(w/2) x floor(h/2), as the node does).
+        const iw = this.info?.width, ih = this.info?.height;
+        const dims = (d) => (iw && ih ? ` ${Math.max(1, Math.floor(iw / d))}×${Math.max(1, Math.floor(ih / d))}` : "");
+        for (const [v, name, d] of [["native", "原寸", 1], ["half", "半分", 2]]) {
+            const t = name + dims(d);
+            if (this.scaleOpts[v].textContent !== t) this.scaleOpts[v].textContent = t;
+        }
+        // File name: prefix + zero padding (node widgets file_prefix / frame_digits).
+        const stem = cleanStem(this.w.file_prefix?.value ?? "alpha");
+        const digits = cleanDigits(this.w.frame_digits?.value);
+        if (document.activeElement !== this.stemBox) this.stemBox.value = this.w.file_prefix?.value ?? "alpha";
+        if (![...this.digitsSel.options].some((o) => o.value === String(digits))) {  // a value set outside the picker (1, 2)
+            const o = el("option", null, `${digits} digits`); o.value = String(digits); this.digitsSel.append(o);
+            [...this.digitsSel.options].sort((a, b) => +a.value - +b.value).forEach((x) => this.digitsSel.append(x));
+        }
+        if (this.digitsSel.value !== String(digits)) this.digitsSel.value = String(digits);
+        // Old node definition (ComfyUI not restarted after the update): the widgets do not exist, so say so
+        // instead of letting typed values vanish.
+        const nameOk = !!(this.w.file_prefix && this.w.frame_digits);
+        this.stemBox.disabled = this.digitsSel.disabled = !nameOk;
+        if (!nameOk) this.stemBox.title = "File name settings need a ComfyUI restart (the node was updated)";
         // Path = middle-shortened to the width that is free (panel width minus label column and the fixed tail);
         // the tail (file pattern / format) never gets clipped. The full path is the tooltip.
         const budget = (tailLen) => {
@@ -1157,9 +1209,11 @@ class Picker {
                 this.outDir.title = text;
                 return;
             }
-            // Real file name: alpha_<frame, 5 digits>.<ext>, numbered from the node's first_frame (internal._save).
-            const ff = Math.max(0, parseInt(this.w.first_frame?.value ?? 1, 10) || 0);
-            setPath(this.outDir, folder, `alpha_${String(ff).padStart(5, "0")}.${ext}${scale === "half" ? " · 半分" : ""}`);
+            // Real file name: <prefix>_<frame, padded>.<ext>, numbered from the first rendered frame (internal._save):
+            // the In point when a span is set, else the plate's first frame.
+            const ex = Math.max(0, this.num(this.picks.span?.in ?? 0) || 0);
+            const name = `${stem}_${String(ex).padStart(digits, "0")}.${ext}`;
+            setPath(this.outDir, folder, `${name}${scale === "half" ? " · 半分" : ""}`);
         };
         show(this._outFolder?.prefix === prefix ? this._outFolder.folder : `ComfyUI/output/${prefix}`);
         if (prefix && this._outFolder?.prefix !== prefix && !this._outFetching) {

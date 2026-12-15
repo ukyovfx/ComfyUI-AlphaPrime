@@ -358,6 +358,12 @@ class AlphaPrimeGenerator(io.ComfyNode):
                                display_name="output resolution", tooltip=(
                     "native: alpha/comp at plate size. half: half width/height (area-averaged), for "
                     "half-res comps or smaller files. The matte is still rendered at full quality first.")),
+                io.String.Input("file_prefix", default="alpha", optional=True, display_name="file name prefix",
+                                tooltip="Name of the saved files: <prefix>_<frame>.exr, e.g. alpha_01001.exr. "
+                                        "Letters, digits, . _ - only; the folder is set by filename_prefix."),
+                io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True, display_name="frame number digits",
+                             tooltip="Zero padding of the frame number: 5 = alpha_01001.exr, 4 = alpha_1001.exr. "
+                                     "Also used by the rgba_ edge-colour files."),
             ],
             outputs=[io.Mask.Output("alpha"), io.Image.Output("comp")],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
@@ -395,7 +401,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0,
-                selection_cap=80, output_scale="native"):
+                selection_cap=80, output_scale="native", file_prefix="alpha", frame_digits=5):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3] if images is not None else (0, 0, 0)
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
@@ -646,7 +652,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                        first_frame=first_frame + start, save=True, qc=True,
                        comp=comp_wired and edge_colour == "off",
                        selection_cap=selection_cap, stabilize_radius=stabilize_radius,
-                       output_scale=output_scale, **final_kw)
+                       output_scale=output_scale, file_prefix=file_prefix, frame_digits=frame_digits, **final_kw)
         if edge_colour == "off":  # v0.4.1: the raw plate in the edges
             return io.NodeOutput(final.out(0), final.out(1), expand=g.finalize())
         # v15: the subject's own colour in the edges, from the full-precision plate (native size when v14)
@@ -663,7 +669,8 @@ class AlphaPrimeGenerator(io.ComfyNode):
             ec_kw["clean_plate"] = _ltx_chunks(g, cstack, src, start, count, starts, L, plan, decode="rgb")
         ec = g.node("AlphaPrime_EdgeColour", images=native_src if native_src is not None else src, start=start,
                     alpha=final.out(0), info=final.out(2), mode=edge_colour, filename_prefix=prefix, format=format,
-                    first_frame=first_frame + start, comp=comp_wired, others=others, **ec_kw)
+                    first_frame=first_frame + start, comp=comp_wired, others=others,
+                    frame_digits=frame_digits, **ec_kw)
         return io.NodeOutput(final.out(0), ec.out(0), expand=g.finalize())
 
 

@@ -922,14 +922,31 @@ def _exr_type(cv2, fmt):
     return cv2.IMWRITE_EXR_TYPE_FLOAT if fmt == "exr32" else cv2.IMWRITE_EXR_TYPE_HALF
 
 
-def _save(alpha, prefix, fmt, first_frame):
+def _stem(name):
+    """File-name prefix typed in the picker -> a safe stem: letters, digits, '.', '_' and '-' only (no folders, no
+    '..'); empty -> 'alpha'. The folder is chosen by filename_prefix, never by this."""
+    import re
+    s = re.sub(r"[^A-Za-z0-9._-]", "_", str(name or "").strip()).strip(".")
+    return s[:64] or "alpha"
+
+
+def _digits(n):
+    """Frame-number padding, clamped to 1..8 (a bad value falls back to the default 5)."""
+    try:
+        return max(1, min(8, int(n)))
+    except (TypeError, ValueError):
+        return 5
+
+
+def _save(alpha, prefix, fmt, first_frame, stem="alpha", digits=5):
     import cv2
 
     exr = str(fmt).startswith("exr")  # legacy "exr" = half-float, as before the 16/32 split
     out_dir = _out_dir(prefix)  # EXR: _video sets OPENCV_IO_ENABLE_OPENEXR at import
+    stem, digits = _stem(stem), _digits(digits)
     for i, a in enumerate(alpha):
         a = E._f32(a)  # v14 native frames are float16: 65535 overflows it
-        path = os.path.join(out_dir, f"alpha_{first_frame + i:05d}.{'exr' if exr else 'png'}")
+        path = os.path.join(out_dir, f"{stem}_{first_frame + i:0{digits}d}.{'exr' if exr else 'png'}")
         if exr:
             ok = cv2.imwrite(path, a.astype(np.float32), [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
                                                          cv2.IMWRITE_EXR_COMPRESSION, cv2.IMWRITE_EXR_COMPRESSION_ZIP])
@@ -941,14 +958,14 @@ def _save(alpha, prefix, fmt, first_frame):
     return out_dir
 
 
-def _save_rgba(F, a, out_dir, fmt, frame):
+def _save_rgba(F, a, out_dir, fmt, frame, digits=5):
     """v15: one frame of the clean colour. EXR: half (exr16) or float (exr32), scene-linear, premultiplied. PNG: 16-bit sRGB, straight
     alpha (the PNG convention). F: [H,W,3] linear; a: [H,W]."""
     import cv2
 
     a = E._f32(a)
     exr = str(fmt).startswith("exr")  # legacy "exr" = half-float
-    path = os.path.join(out_dir, f"rgba_{frame:05d}.{'exr' if exr else 'png'}")
+    path = os.path.join(out_dir, f"rgba_{frame:0{_digits(digits)}d}.{'exr' if exr else 'png'}")
     if exr:
         rgba =np.dstack([np.clip(F, 0, 1) * a[..., None], a])[..., [2, 1, 0, 3]].astype(np.float32)
         ok = cv2.imwrite(path, rgba, [cv2.IMWRITE_EXR_TYPE, _exr_type(cv2, fmt),
@@ -1015,6 +1032,8 @@ class Final(io.ComfyNode):
             io.Int.Input("stabilize_radius", default=2, optional=True),
             io.Mask.Input("cuts", optional=True),
             io.Combo.Input("output_scale", options=["native", "half"], default="native", optional=True),
+            io.String.Input("file_prefix", default="alpha", optional=True),
+            io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True),
         ], [io.Mask.Output("alpha"), io.Image.Output("comp"), io.String.Output("info")], output_node=True)
 
     @classmethod
@@ -1022,7 +1041,8 @@ class Final(io.ComfyNode):
                 save, qc, comp=True, ltx_isolated=None, attn_target=None, attn_others=None, depth=None,
                 hair_guide=False, hair_radius=4, occluder_reach=20, limb_cap=90, front_smoothing=3,
                 native_plate=None, native_start=0, tiles=None, coverage=None, tile_count=0, everyone=False,
-                selection_cap=80, stabilize_radius=2, cuts=None, output_scale="native"):
+                selection_cap=80, stabilize_radius=2, cuts=None, output_scale="native",
+                file_prefix="alpha", frame_digits=5):
         p = _rgb8(plate)
         L, S, R, O = _h(ltx), _h(selection), _h(refined), _h(others)
         I = _h(ltx_isolated) if ltx_isolated is not None else None
@@ -1085,7 +1105,7 @@ class Final(io.ComfyNode):
             import cv2
             out = np.stack([cv2.resize(E._f32(out[f]), (max(1, out.shape[2] // 2), max(1, out.shape[1] // 2)),
                                        interpolation=cv2.INTER_AREA) for f in range(n)])
-        out_dir = _save(out, filename_prefix, format, first_frame) if save else ""
+        out_dir = _save(out, filename_prefix, format, first_frame, file_prefix, frame_digits) if save else ""
         score = E.qc(E.to_gray(p), S, L, alpha) if qc else {}  # QC on the proxy (as for any 1080p plate)
         if comp:  # only built when the node's comp output is wired (a full 1080p shot is several GB)
             comp_t = torch.empty(out.shape + (3,), dtype=torch.float32)
@@ -1103,6 +1123,7 @@ class Final(io.ComfyNode):
         else:
             comp_t = torch.zeros(1, 64, 64, 3)
         info = {"mode": mode, "frames": n, "first_frame": first_frame, "out_dir": out_dir, "format": format,
+                "file_prefix": _stem(file_prefix), "frame_digits": _digits(frame_digits),
                 "output_scale": output_scale, "output_size": f"{out.shape[2]}x{out.shape[1]}",
                 "ltx_cover": float(np.mean(cover) * 100), **{k: float(v) for k, v in score.items()}}
         if native is not None:
@@ -1131,11 +1152,12 @@ class EdgeColour(io.ComfyNode):
             io.Combo.Input("format", options=FORMATS), io.Int.Input("first_frame", default=1),
             io.Boolean.Input("comp", default=True),
             io.Image.Input("clean_plate", optional=True), io.Mask.Input("others", optional=True),
+            io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True),
         ], [io.Image.Output("comp")], output_node=True)
 
     @classmethod
     def execute(cls, images, start, alpha, info, mode, filename_prefix, format, first_frame, comp=True,
-                clean_plate=None, others=None):
+                clean_plate=None, others=None, frame_digits=5):
         A = _h(alpha)
         n, H, W = A.shape
         P = _h(images)[start:start + n]
@@ -1186,7 +1208,7 @@ class EdgeColour(io.ComfyNode):
             for k in [k for k in raw if k < f - cls.RADIUS]:
                 del raw[k]
             a = E._f32(A[f])
-            _save_rgba(F, a, out_dir, format, first_frame + f)
+            _save_rgba(F, a, out_dir, format, first_frame + f, frame_digits)
             if comp:
                 comp_t[f] = torch.from_numpy(E.linear_to_srgb(F * a[..., None]))
             if f % every == 0:

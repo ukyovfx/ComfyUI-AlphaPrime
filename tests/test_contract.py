@@ -74,9 +74,9 @@ def test_format_choices_match():
     m = re.search(r"^FORMATS = \[(.*?)\]", PY["internal.py"], re.M)
     assert m, "FORMATS not found in internal.py"
     py = re.findall(r'"(\w+)"', m.group(1))
-    m = re.search(r"for \(const v of \[([^\]]*)\]\) \{ const o = el\(\"option\", null, v\); o\.value = v; this\.formatSel", JS)
+    m = re.search(r"for \(const \[v, t\] of \[(\[.*?\])\]\) \{\s*const o = el\(\"option\", null, t\); o\.value = v; this\.formatSel", JS)
     assert m, "the formatSel option loop was not found in alphaprime.js (regex out of date?)"
-    assert re.findall(r'"(\w+)"', m.group(1)) == py
+    assert re.findall(r'\["(\w+)",', m.group(1)) == py
 
 
 def test_quality_strings_the_js_sets_exist_in_python():
