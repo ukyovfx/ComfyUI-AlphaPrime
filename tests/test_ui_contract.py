@@ -75,6 +75,14 @@ def test_file_name_widgets_wired_both_sides():
     assert 're.sub(r"[^A-Za-z0-9._-]", "_"' in py and "max(1, min(8, int(n)))" in py
 
 
+def test_hash_pattern_name_box():
+    """File name box is a #### pattern: the # count is frame_digits, no digits select, defaults agree (4) on both sides."""
+    assert "digitsSel" not in js and "DIGIT_CHOICES" not in js
+    assert "const DEFAULT_DIGITS = 4;" in js
+    assert re.search(r'io\.Int\.Input\("frame_digits", default=4,', node_py)
+    assert "frame_digits=4):" in node_py
+
+
 def test_picks_keys_written_by_js():
     """node.py reads these keys from the picks JSON; the picker must write each one."""
     read = set(re.findall(r'p\[\"(\w+)\"\]', node_py)) | set(re.findall(r'p\.get\(\"(\w+)\"', node_py))

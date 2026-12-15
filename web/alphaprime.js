@@ -192,9 +192,16 @@ function shortPath(p, max = 56) {
 const cleanStem = (s) => String(s ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+|\.+$/g, "").slice(0, 64) || "alpha";
 /** Frame-number padding as the server clamps it (internal._digits): 1..8, default 5. */
 const cleanDigits = (n) => { const v = parseInt(n, 10); return Number.isFinite(v) ? Math.max(1, Math.min(8, v)) : 5; };
-const DIGIT_CHOICES = [3, 4, 5, 6, 7, 8];
-/** Frame-digits option text with a real example: 4 -> "4 digits (1001)", 5 -> "5 digits (01001)". */
-const digitLabel = (n) => `${n} digits (${String(1001).padStart(n, "0")})`;
+const DEFAULT_DIGITS = 4;
+/** File name box text -> {stem, digits}. "alpha_####" = stem alpha, 4 digits (digits = number of trailing #, 1..8).
+ *  No # at all keeps `fallback` digits. The "_" before the #s is the node's own separator, so it is not part of the stem. */
+function parseName(text, fallback = DEFAULT_DIGITS) {
+    const m = /^(.*?)(#+)$/.exec(String(text ?? "").trim());
+    if (!m) return { stem: cleanStem(String(text ?? "").replace(/_+$/, "")), digits: cleanDigits(fallback) };
+    return { stem: cleanStem(m[1].replace(/_+$/, "")), digits: cleanDigits(m[2].length) };
+}
+/** {stem, digits} -> "alpha_####" (what the box shows). */
+const formatName = (stem, digits) => `${stem}_${"#".repeat(cleanDigits(digits))}`;
 
 /** Shortest readable label for a canvas tag: the layer name, hard-clipped (full names live in the layer chips). */
 const shortTag = (s) => (s.length > 14 ? s.slice(0, 13) + "…" : s);
@@ -586,29 +593,28 @@ class Picker {
         fmtRow.append(fmtPair, scalePair);
         // File name: <prefix>_<frame>.<ext>. Prefix and zero-padding are node widgets (file_prefix / frame_digits).
         this.stemBox = el("input", "sm-input");
-        this.stemBox.placeholder = "alpha";
-        this.stemBox.maxLength = 64;
-        this.stemBox.title = "File name prefix: files are written as <prefix>_<frame>.exr / .png (letters, digits . _ - only)";
-        this.stemBox.value = this.w.file_prefix?.value ?? "alpha";
+        this.stemBox.placeholder = formatName("alpha", DEFAULT_DIGITS);
+        this.stemBox.maxLength = 72;
+        this.stemBox.title = "File name pattern: alpha_#### → alpha_1001.exr. The number of # is the frame number padding " +
+            "(#### = 4 digits, ##### = 5). Letters, digits . _ - only.";
+        this.stemBox.value = formatName(cleanStem(this.w.file_prefix?.value ?? "alpha"), this.w.frame_digits?.value ?? DEFAULT_DIGITS);
         for (const ev of ["keydown", "keyup", "keypress"]) this.stemBox.addEventListener(ev, (e) => e.stopPropagation());
         this.stemBox.addEventListener("input", () => {
-            if (this.w.file_prefix) this.w.file_prefix.value = cleanStem(this.stemBox.value);
+            const { stem, digits } = parseName(this.stemBox.value, this.w.frame_digits?.value ?? DEFAULT_DIGITS);
+            if (this.w.file_prefix) this.w.file_prefix.value = stem;
+            if (this.w.frame_digits && /#$/.test(this.stemBox.value.trim())) this.w.frame_digits.value = digits;
             this.syncOutput();
         });
-        this.stemBox.addEventListener("change", () => { this.stemBox.value = cleanStem(this.stemBox.value); this.syncOutput(); });
+        this.stemBox.addEventListener("change", () => {  // leaving the box: normalise to stem_#### (adds the #### when missing)
+            const { stem, digits } = parseName(this.stemBox.value, this.w.frame_digits?.value ?? DEFAULT_DIGITS);
+            if (this.w.file_prefix) this.w.file_prefix.value = stem;
+            if (this.w.frame_digits) this.w.frame_digits.value = digits;
+            this.stemBox.value = formatName(stem, digits);
+            this.syncOutput();
+        });
         const stemWrap = el("div", "sm-outbox"); stemWrap.append(this.stemBox);
-        this.digitsSel = el("select", "sm-select");
-        this.digitsSel.title = "Frame number padding: 4 digits = alpha_1001.exr, 5 digits = alpha_01001.exr";
-        this.digitsSel.style.flexBasis = this.digitsSel.style.width = "168px";  // room for "5 digits (01001)"
-        for (const n of DIGIT_CHOICES) {
-            const o = el("option", null, digitLabel(n)); o.value = String(n); this.digitsSel.append(o);
-        }
-        for (const ev of ["pointerdown", "mousedown"]) this.digitsSel.addEventListener(ev, (e) => e.stopPropagation());
-        this.digitsSel.onchange = () => { if (this.w.frame_digits) this.w.frame_digits.value = cleanDigits(this.digitsSel.value); this.syncOutput(); };
         const nameRow = el("div", "sm-outrow");
-        const digitsPair = el("div", "sm-outpair");
-        digitsPair.append(el("span", "sm-outlabel", "Frame digits"), this.digitsSel);
-        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap, digitsPair);
+        nameRow.append(el("span", "sm-outlabel", "File name"), stemWrap);
         // Resolved paths: label column matches the rows above; long paths are shortened in the middle (full path on hover).
         this.outDir = el("div", "sm-outdir");
         this.lastOut = el("div", "sm-pathrow");
@@ -724,7 +730,7 @@ class Picker {
         hideWidget(this.w.format);  // shown as the format select next to it
         hideWidget(this.w.output_scale);  // shown as the resolution select next to that
         hideWidget(this.w.file_prefix);  // shown as the File name box
-        hideWidget(this.w.frame_digits);  // shown as the digits select next to it
+        hideWidget(this.w.frame_digits);  // the number of # in the File name box
         for (const name of ["overlap_mode", "hair_guide", "edge_colour", "track_backward", "skip_sam3", "quality"]) {
             const w = this.w[name];
             if (!w) continue;
@@ -1178,17 +1184,12 @@ class Picker {
         }
         // File name: prefix + zero padding (node widgets file_prefix / frame_digits).
         const stem = cleanStem(this.w.file_prefix?.value ?? "alpha");
-        const digits = cleanDigits(this.w.frame_digits?.value);
-        if (document.activeElement !== this.stemBox) this.stemBox.value = this.w.file_prefix?.value ?? "alpha";
-        if (![...this.digitsSel.options].some((o) => o.value === String(digits))) {  // a value set outside the picker (1, 2)
-            const o = el("option", null, digitLabel(digits)); o.value = String(digits); this.digitsSel.append(o);
-            [...this.digitsSel.options].sort((a, b) => +a.value - +b.value).forEach((x) => this.digitsSel.append(x));
-        }
-        if (this.digitsSel.value !== String(digits)) this.digitsSel.value = String(digits);
+        const digits = cleanDigits(this.w.frame_digits?.value ?? DEFAULT_DIGITS);
+        if (document.activeElement !== this.stemBox) this.stemBox.value = formatName(stem, digits);
         // Old node definition (ComfyUI not restarted after the update): the widgets do not exist, so say so
         // instead of letting typed values vanish.
         const nameOk = !!(this.w.file_prefix && this.w.frame_digits);
-        this.stemBox.disabled = this.digitsSel.disabled = !nameOk;
+        this.stemBox.disabled = !nameOk;
         if (!nameOk) this.stemBox.title = "File name settings need a ComfyUI restart (the node was updated)";
         // Path = middle-shortened to the width that is free (panel width minus label column and the fixed tail);
         // the tail (file pattern / format) never gets clipped. The full path is the tooltip.

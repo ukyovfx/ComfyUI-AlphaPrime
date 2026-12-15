@@ -359,10 +359,11 @@ class AlphaPrimeGenerator(io.ComfyNode):
                     "native: alpha/comp at plate size. half: half width/height (area-averaged), for "
                     "half-res comps or smaller files. The matte is still rendered at full quality first.")),
                 io.String.Input("file_prefix", default="alpha", optional=True, display_name="file name prefix",
-                                tooltip="Name of the saved files: <prefix>_<frame>.exr, e.g. alpha_01001.exr. "
+                                tooltip="Name of the saved files: <prefix>_<frame>.exr, e.g. alpha_1001.exr. "
                                         "Letters, digits, . _ - only; the folder is set by filename_prefix."),
-                io.Int.Input("frame_digits", default=5, min=1, max=8, optional=True, display_name="frame number digits",
-                             tooltip="Zero padding of the frame number: 5 = alpha_01001.exr, 4 = alpha_1001.exr. "
+                io.Int.Input("frame_digits", default=4, min=1, max=8, optional=True, display_name="frame number digits",
+                             tooltip="Zero padding of the frame number (the number of # in the picker's File name box): "
+                                     "4 = alpha_1001.exr, 5 = alpha_01001.exr. "
                                      "Also used by the rgba_ edge-colour files."),
             ],
             outputs=[io.Mask.Output("alpha"), io.Image.Output("comp")],
@@ -401,7 +402,7 @@ class AlphaPrimeGenerator(io.ComfyNode):
                 v13_depth=True, hair_radius=4, attn_grow=20, attn_blur=10.0, attn_strength=1.0, occluder_reach=20,
                 limb_cap=90, front_smoothing=3, native_edges=True, edge_colour=EDGE_COLOUR[0],
                 clean_plate_lora=None, track_backward=True, skip_sam3=False, proxy_scale=PROXY_SCALE[0], plate_path="", plate_first=0, plate_last=0,
-                selection_cap=80, output_scale="native", file_prefix="alpha", frame_digits=5):
+                selection_cap=80, output_scale="native", file_prefix="alpha", frame_digits=4):
         p = json.loads(picks)
         n_video, H, W = images.shape[:3] if images is not None else (0, 0, 0)
         ltx_model, alpha_lora, video_vae, audio_vae = (_resolve(w, v) for w, v in (
