@@ -40,6 +40,22 @@ def _folder_for_prefix(base: str, prefix: str) -> str:
     except ValueError:  # Windows: a prefix on another drive has no common path with base
         return ""
 
+
+def _discord_webhook_ok(url) -> bool:
+    """True only for a real Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>). The notify route posts
+    from this machine, so it must not be usable to make it POST to an arbitrary address."""
+    import re
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url or "").strip())
+        port = u.port
+    except ValueError:
+        return False
+    hosts = ("discord.com", "canary.discord.com", "ptb.discord.com", "discordapp.com", "canary.discordapp.com", "ptb.discordapp.com")
+    return (u.scheme == "https" and u.hostname in hosts and port is None and not u.username and not u.query
+            and not u.fragment and re.fullmatch(r"/api/webhooks/\d+/[\w-]+", u.path) is not None)
+
+
 if folder_paths is not None:
     from typing_extensions import override
 
@@ -246,3 +262,29 @@ if folder_paths is not None:
                                        "exists": os.path.isdir(folder)})
     except Exception as _e:
         print(f"[AlphaPrime] outputinfo route unavailable: {_e}")
+
+    try:
+        @PromptServer.instance.routes.post("/alphaprime/notify")
+        async def _ap_notify(request):
+            # Render-finished message to a Discord webhook (the browser cannot post to Discord itself: CORS).
+            # Only Discord webhook URLs are accepted, and errors never echo the URL (its last part is a secret).
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            url = str(body.get("webhook") or "").strip()
+            if not _discord_webhook_ok(url):
+                return _web.json_response({"error": "not a Discord webhook URL (https://discord.com/api/webhooks/...)"}, status=400)
+            text = str(body.get("message") or "AlphaPrime: Render finished")[:1800]
+            try:
+                import aiohttp
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                    async with session.post(url, json={"content": text, "username": "AlphaPrime",
+                                                       "allowed_mentions": {"parse": []}}) as r:
+                        if r.status >= 300:
+                            return _web.json_response({"error": f"Discord answered {r.status}"}, status=502)
+            except Exception as _e:
+                return _web.json_response({"error": f"could not reach Discord ({type(_e).__name__})"}, status=502)
+            return _web.json_response({"ok": True})
+    except Exception as _e:
+        print(f"[AlphaPrime] notify route unavailable: {_e}")

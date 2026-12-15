@@ -406,3 +406,52 @@ def test_picks_keys_written_by_js():
     read = set(re.findall(r'p\[\"(\w+)\"\]', node_py)) | set(re.findall(r'p\.get\(\"(\w+)\"', node_py))
     missing = {k for k in read if not re.search(rf'\b{k}\b', js)}
     assert not missing, f"node.py reads picks keys the picker never mentions: {sorted(missing)}"
+
+
+_WEBHOOKS = {
+    "https://discord.com/api/webhooks/123456789012345678/abc_DEF-123": True,
+    "https://discordapp.com/api/webhooks/1/x": True,
+    "https://canary.discord.com/api/webhooks/1/x": True,
+    "http://discord.com/api/webhooks/1/x": False,            # not https
+    "https://discord.com.evil.example/api/webhooks/1/x": False,  # look-alike host
+    "https://evil.example/api/webhooks/1/x": False,
+    "https://discord.com@evil.example/api/webhooks/1/x": False,  # userinfo trick
+    "https://discord.com:8443/api/webhooks/1/x": False,
+    "https://discord.com/api/webhooks/1/x?wait=true": False,
+    "https://discord.com/api/webhooks/abc/x": False,         # id must be numeric
+    "https://discord.com/api/webhooks/1": False,
+    "https://discord.com/api/webhooks/1/x/extra": False,
+    "": False,
+}
+
+
+def test_discord_webhook_validator_and_js_agree():
+    """The notify route only posts to real Discord webhook URLs (no arbitrary-address POST from this machine), and the
+    JS check (DISCORD_RE) accepts/refuses the same URLs, so the UI never offers a URL the server would refuse."""
+    import json, shutil, subprocess
+    import pytest
+    (ok,) = _load_fns((root/'__init__.py').read_text(), ["_discord_webhook_ok"])
+    for url, want in _WEBHOOKS.items():
+        assert ok(url) is want, f"server validator: {url!r} should be {want}"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    code = (r'const js = require("fs").readFileSync(process.argv[1], "utf8");'
+            r'const re = new Function("return " + /const DISCORD_RE = (\/.*\/);/.exec(js)[1])();'
+            r'const urls = JSON.parse(process.argv[2]);'
+            r'console.log(JSON.stringify(urls.map((u) => re.test(u))));')
+    r = subprocess.run([node, "-e", code, str(root/'web/alphaprime.js'), json.dumps(list(_WEBHOOKS))],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout.strip().splitlines()[-1])
+    assert got == list(_WEBHOOKS.values()), f"JS DISCORD_RE disagrees with the server validator: {got}"
+
+
+def test_render_notification_wiring():
+    """Full Render notifies (chime / Discord) once, from the final report only; Preview never does; the Render click
+    unlocks audio; the webhook lives in localStorage, never in the workflow widgets."""
+    body = js.split("    showResult(output) {", 1)[1].split("\n    }\n", 1)[0]
+    assert '!/_preview$/.test(info.out_dir || "")) this.notifyDone(info);' in body, "Preview must not notify"
+    assert body.index("this.pending = info;") < body.index("this.notifyDone(info)"), "the pending (edge colour) report must not notify"
+    assert "audioCtx()" in js.split("    async queue(preview) {", 1)[1].split("\n    }\n", 1)[0]
+    assert "localStorage" in js and "webhook" not in node_py.lower()

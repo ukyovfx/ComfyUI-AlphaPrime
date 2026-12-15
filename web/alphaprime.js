@@ -80,6 +80,11 @@ const css = `
 .sm-actions .sm-btn,.sm-actions .sm-select{--h:34px;height:34px}
 .sm-outbox{flex:1;min-width:0;height:30px;box-sizing:border-box;border:1px solid ${BRAND.line};border-radius:8px;background:${BRAND.navy2}}
 .sm-outbox:focus-within{border-color:${BRAND.amber}}
+.sm-outbox.bad{border-color:${BRAND.bad}}
+.sm-hook .sm-input{-webkit-text-security:disc}.sm-hook:focus-within .sm-input{-webkit-text-security:none}
+.sm-check{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;font:600 11.5px/1 ${SANS};color:${BRAND.text};cursor:pointer;white-space:nowrap}
+.sm-check input{accent-color:${BRAND.amber};margin:0;cursor:pointer}
+.sm-notenote{margin-left:80px;font:11px/1.45 ${SANS};color:${BRAND.muted}}
 .sm-outbox .sm-input{width:100%;height:100%;box-sizing:border-box;font:11.5px/1 ${MONO}}
 .sm-outdir{flex:1 1 0;min-width:0;display:flex;align-items:baseline;gap:8px;font:11px/1.45 ${MONO};color:${BRAND.muted};overflow:hidden;white-space:nowrap;user-select:text}
 .sm-outdir.empty{font-family:${SANS};font-style:italic}
@@ -161,7 +166,61 @@ const ICON = {
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     eyeOff: '<path d="M2.5 12S6 5.5 12 5.5c1.7 0 3.2.5 4.5 1.3M21.5 12S18 18.5 12 18.5c-1.7 0-3.2-.5-4.5-1.3M4 4l16 16"/>',
+    bell: '<path d="M6 17v-6a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21h4"/>',
 };
+
+const FORMATS = [["png16", "PNG 16bit"], ["exr16", "EXR 16bit"], ["exr32", "EXR 32bit"]];
+
+// Render-finished notification (sound + Discord). Kept in this browser's localStorage, not in the workflow: a workflow
+// is shared and a webhook URL is a secret. The server posts to Discord (/alphaprime/notify): the browser cannot (CORS).
+const NOTIFY_KEY = "alphaprime.notify";
+/** Same shape the server accepts (__init__._discord_webhook_ok): https://discord.com/api/webhooks/<id>/<token>. */
+const DISCORD_RE = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
+function readNotify() {
+    try {
+        const v = JSON.parse(localStorage.getItem(NOTIFY_KEY) || "{}");
+        return { sound: v.sound !== false, discord: v.discord === true, url: typeof v.url === "string" ? v.url : "" };
+    } catch { return { sound: true, discord: false, url: "" }; }
+}
+function writeNotify(n) {
+    try { localStorage.setItem(NOTIFY_KEY, JSON.stringify({ sound: !!n.sound, discord: !!n.discord, url: String(n.url || "") })); }
+    catch { /* storage blocked: the settings just do not persist */ }
+}
+let _audio = null;
+/** The shared AudioContext. Browsers only let it start after a user gesture, so Render / Test touch it first. */
+function audioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try { _audio ??= new AC(); } catch { return null; }
+    if (_audio.state === "suspended") _audio.resume().catch(() => {});
+    return _audio;
+}
+/** "Pe-ro-n": three quick rising notes, the last one rings out. Returns false when audio is unavailable. */
+function playChime() {
+    const a = audioCtx();
+    if (!a) return false;
+    const t0 = a.currentTime + 0.03;
+    for (const [hz, at, len] of [[659.25, 0, 0.14], [880, 0.12, 0.14], [1318.5, 0.25, 0.7]]) {
+        const o = a.createOscillator(), g = a.createGain();
+        o.type = "triangle"; o.frequency.value = hz;
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(0.22, t0 + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+        o.connect(g); g.connect(a.destination);
+        o.start(t0 + at); o.stop(t0 + at + len + 0.05);
+    }
+    return true;
+}
+/** Check box with a label; stops the events the graph canvas would otherwise take as a drag / shortcut. */
+function checkbox(text, checked, title) {
+    const wrap = el("label", "sm-check");
+    wrap.title = title;
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.checked = !!checked;
+    wrap.append(input, el("span", null, text));
+    for (const ev of ["pointerdown", "mousedown", "keydown", "keyup", "keypress"]) wrap.addEventListener(ev, (e) => e.stopPropagation());
+    return { wrap, input };
+}
 
 /** filename_prefix for the next subject: shot -> shot_2 -> shot_3 (its own folder, the last subject's files stay). */
 const nextPrefix = (p) => {
@@ -455,6 +514,7 @@ class Picker {
         api.removeEventListener("execution_interrupted", this.onStop);
         this.resizeObs?.disconnect();
         clearTimeout(this._outTimer);
+        clearTimeout(this._noteTimer);
         this.destroyed = true;
     }
 
@@ -597,7 +657,7 @@ class Picker {
         });
         this.formatSel = el("select", "sm-select");
         this.formatSel.title = "Matte format: PNG 16bit · EXR 16bit (half float) · EXR 32bit (float, bigger files)";
-        for (const [v, t] of [["png16", "PNG 16bit"], ["exr16", "EXR 16bit"], ["exr32", "EXR 32bit"]]) {
+        for (const [v, t] of FORMATS) {
             const o = el("option", null, t); o.value = v; this.formatSel.append(o);
         }
         for (const ev of ["pointerdown", "mousedown"]) this.formatSel.addEventListener(ev, (e) => e.stopPropagation());
@@ -681,8 +741,34 @@ class Picker {
         savesRow.append(el("span", "sm-outlabel", "Saves to"), this.outDir);
         const outFoot = el("div", "sm-outfoot");
         outFoot.append(savesRow, this.lastOut);
+        // Notify: chime and/or a Discord message when a full Render finishes (Preview never notifies).
+        const nf = readNotify();
+        const snd = checkbox("Sound", nf.sound, "Play a short chime when a full Render finishes");
+        const dsc = checkbox("Discord", nf.discord, "Post a message to a Discord channel when a full Render finishes");
+        this.soundChk = snd.input; this.discordChk = dsc.input;
+        this.hookBox = el("input", "sm-input");
+        this.hookBox.placeholder = "Discord webhook URL";
+        this.hookBox.autocomplete = "off"; this.hookBox.spellcheck = false;
+        this.hookBox.value = nf.url;
+        this.hookBox.title = "Discord channel > Edit > Integrations > Webhooks > Copy Webhook URL. Saved in this browser only, " +
+            "never in the workflow.";
+        for (const ev of ["keydown", "keyup", "keypress"]) this.hookBox.addEventListener(ev, (e) => e.stopPropagation());
+        this.hookWrap = el("div", "sm-outbox sm-hook"); this.hookWrap.append(this.hookBox);
+        this.testBtn = btn("small", "bell", "Test");
+        this.testBtn.title = "Play the chime / send a test message with the settings above";
+        this.testBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+        this.testBtn.onclick = () => this.testNotify();
+        const saveNotify = () => { writeNotify({ sound: this.soundChk.checked, discord: this.discordChk.checked, url: this.hookBox.value.trim() }); this.syncNotify(); };
+        this.soundChk.addEventListener("change", () => { if (this.soundChk.checked) playChime(); saveNotify(); });
+        this.discordChk.addEventListener("change", saveNotify);
+        this.hookBox.addEventListener("input", saveNotify);
+        const notifyRow = el("div", "sm-outrow");
+        notifyRow.append(el("span", "sm-outlabel", "Notify"), snd.wrap, dsc.wrap, this.hookWrap, this.testBtn);
+        this.notifyNote = el("div", "sm-notenote");
+        this.notifyNote.hidden = true;
         this.outPanel = el("div", "sm-outpanel");
-        this.outPanel.append(outRow, nameRow, fmtRow, outFoot);
+        this.outPanel.append(outRow, nameRow, fmtRow, notifyRow, this.notifyNote, outFoot);
+        this.syncNotify();
         this.actions = el("div", "sm-actions");
         // Preset select lives on the Render screen: it is a quality/output choice, not part of picking.
         const sel = el("select", "sm-select"); this.presetSel = sel;
@@ -1330,6 +1416,65 @@ class Picker {
         }
     }
 
+    /** Post a message through the server to a Discord webhook (throws with a readable message). */
+    async sendDiscord(url, message) {
+        const res = await api.fetchApi("/alphaprime/notify", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ webhook: url, message }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || `the server answered ${res.status}`);
+    }
+
+    /** One line under the Notify row for a few seconds (test result / failure); empty = back to the validation hint. */
+    setNote(text) {
+        this._notifyMsg = text;
+        clearTimeout(this._noteTimer);
+        if (text) this._noteTimer = setTimeout(() => { this._notifyMsg = ""; if (!this.destroyed) this.syncNotify(); }, 8000);
+        this.syncNotify();
+    }
+
+    /** Notify row: red webhook box + a hint while Discord is on without a valid URL. */
+    syncNotify() {
+        if (!this.hookWrap) return;
+        const bad = this.discordChk.checked && !DISCORD_RE.test(this.hookBox.value.trim());
+        this.hookWrap.classList.toggle("bad", bad);
+        const text = this._notifyMsg || (bad ? "Discord needs a webhook URL: https://discord.com/api/webhooks/…" : "");
+        this.notifyNote.hidden = !text;
+        if (this.notifyNote.textContent !== text) this.notifyNote.textContent = text;
+    }
+
+    async testNotify() {
+        const sound = this.soundChk.checked, discord = this.discordChk.checked, url = this.hookBox.value.trim();
+        if (!sound && !discord) return this.setNote("Turn on Sound or Discord first.");
+        if (sound && !playChime()) this.setNote("Sound is not available in this browser.");
+        if (!discord) return;
+        if (!DISCORD_RE.test(url)) return this.syncNotify();
+        this.testBtn.disabled = true;
+        try {
+            await this.sendDiscord(url, "AlphaPrime: test notification");
+            this.setNote("Discord test message sent.");
+        } catch (e) {
+            this.setNote(`Discord failed: ${e.message}`);
+        } finally { this.testBtn.disabled = false; }
+    }
+
+    /** A full Render finished (showResult, final report only): chime and/or Discord, per the Notify settings. */
+    notifyDone(info) {
+        const n = readNotify();
+        if (n.sound) { try { playChime(); } catch (e) { console.warn("[AlphaPrime] chime failed", e); } }
+        if (!n.discord) return;
+        if (!DISCORD_RE.test(n.url)) return this.setNote("Discord notification skipped: no valid webhook URL.");
+        const fmt = FORMATS.find(([v]) => v === info.format)?.[1] || (info.format === "exr" ? "EXR 16bit" : info.format || "");
+        const last = info.first_frame + info.frames - 1;
+        const text = `AlphaPrime: Render finished · frames ${info.first_frame}–${last}` + (fmt ? ` · ${fmt}` : "") +
+            (info.out_dir ? ` · saved to ${info.out_dir}` : "");
+        this.sendDiscord(n.url, text).catch((e) => {
+            console.warn("[AlphaPrime] Discord notification failed", e);
+            this.setNote(`Discord notification failed: ${e.message}`);
+        });
+    }
+
     goMode(m) {
         if (m === "plate") this.stopPlay();  // scrub/transport are hidden there; don't play blind
         this.mode = m;
@@ -1910,6 +2055,7 @@ class Picker {
         }
         if (this.picks.stale && !confirm("The plate changed after you picked the subject. Run anyway?")) return;
         this.mode = "render";
+        if (!preview && readNotify().sound) audioCtx();  // the Render click is the user gesture that lets the chime play later
         const r = this.w.render;
         r.value = preview ? "preview chunk" : "full shot";
         try {
@@ -2468,6 +2614,7 @@ class Picker {
         this.qc.replaceChildren(...kids);
         this.updateViewTog();
         this.seek(info.first_frame - (this.info?.first_frame ?? 1));
+        if (!/_preview$/.test(info.out_dir || "")) this.notifyDone(info);  // a full Render only; Preview stays quiet
     }
 }
 
