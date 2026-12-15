@@ -2197,6 +2197,33 @@ class Picker {
         this.writePicks(); this.render();
     }
 
+    /** Bulk delete: every detection on this frame except the target (the false hits after a Find). Same rules as deleteLayer
+     *  for a non-target layer, done in one undo step. The selected keyframes are never touched. */
+    deleteOthers(subs, tid, at) {
+        const gone = new Set((subs || []).filter((p) => p.id !== tid).map(keyOf));
+        if (!gone.size) return;
+        const ids = new Set(subs.filter((p) => gone.has(keyOf(p))).map((p) => p.id));
+        const drop = (arr) => (arr || []).filter((q) => !gone.has(keyOf(q)));
+        if (this.frameSubjects?.[at]) this.frameSubjects[at] = drop(this.frameSubjects[at]);
+        const d = this.picks.detect;
+        if (d && at === d.frame) {
+            this.subjects = drop(this.subjects);
+            if (d.subjects) d.subjects = drop(d.subjects);
+            if (d.people) d.people = drop(d.people);
+        }
+        for (const k of gone) {
+            this.layerHidden.delete(k);
+            if (this.picks.layerNames) delete this.picks.layerNames[k];
+        }
+        this.hoverId = null;
+        this.picks.others = (this.picks.others || []).filter((o) => !(o.frame === at && ids.has(o.id)));
+        for (const a of this.picks.adds || [])
+            if (a.frame === at && a.mergedIds) a.mergedIds = a.mergedIds.filter((id) => !ids.has(id));
+        if (!(this.frameSubjects?.[at]?.length || (d?.frame === at && this.subjects.length))) this.dropFound(at);
+        this._layersKey = "";
+        this.writePicks(); this.render();
+    }
+
     updateLayers(subs, tid, at = this.frame) {
         const box = this.layers;
         if (!box) return;
@@ -2261,6 +2288,12 @@ class Picker {
             };
             return c;
         });
+        if (tid != null && subs.some((p) => p.id !== tid)) {  // a target is chosen: the rest on this frame can go in one click
+            const clr = el("span", "sm-layer", "Remove others");
+            clr.title = "Delete every other detection on this frame (false hits). The target and its keyframes stay. Ctrl+Z undoes";
+            clr.onclick = () => this.deleteOthers(subs, tid, at);
+            chips.push(clr);
+        }
         if (subs.length > shown.length) {
             const more = el("span", "sm-layer", `+${subs.length - shown.length} more (Find capped at ${MAX_DETECTIONS})`);
             more.title = "Only the largest detections are shown; refine the Find word to narrow them";
