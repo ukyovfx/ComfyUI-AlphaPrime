@@ -1176,9 +1176,6 @@ class Picker {
         this.render();
     }
 
-    /** Render output panel: prefix + format mirror the widgets; the save folder is resolved to an
-     *  absolute path by the server (fallback: ComfyUI/output/<prefix> before a restart adds the route).
-     *  The last saved folder comes from picks, so it is still there after reopening the workflow. */
     /** Output folder via the server's native folder dialog (same machine as ComfyUI). The dialog answer comes back as
      *  a filename_prefix (relative to ComfyUI/output); a folder outside output is refused, as the node would. */
     async browseOutput() {
@@ -1210,6 +1207,9 @@ class Picker {
         }
     }
 
+    /** Render output panel: prefix + format mirror the widgets; the save folder is resolved to an
+     *  absolute path by the server (fallback: ComfyUI/output/<prefix> before a restart adds the route).
+     *  The last saved folder comes from picks, so it is still there after reopening the workflow. */
     syncOutput() {
         if (!this.outPanel) return;
         const prefix = String(this.w.filename_prefix?.value ?? "").trim();
