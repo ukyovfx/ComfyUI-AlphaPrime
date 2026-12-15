@@ -1971,13 +1971,16 @@ class Picker {
             for (const a of this.picks.adds || [])
                 if (a.frame === at && a.mergedIds) a.mergedIds = a.mergedIds.filter((id) => id !== p.id);
         }
-        // Keyframe markers follow the layer: a frame left with no detections loses its marker, and deleting the
-        // target (which clears the whole pick) drops every selection marker that has no detections behind it.
+        // Keyframe markers follow the layer: deleting the target clears the whole pick (target, cuts, adds,
+        // exclusions), so every keyframe marker goes with it -- a later pick must not resurrect old markers.
+        // Deleting another layer only drops this frame's marker when no detections are left on it.
         if (this.picks.keys) {
-            const has = (f) => !!this.frameSubjects?.[f]?.length || (d?.frame === f && !!this.subjects.length);
-            const targetGone = !this.picks.target;
-            this.picks.keys = this.picks.keys.filter((f) => (targetGone ? has(f) : f !== at || has(f)));
-            if (!this.picks.keys.length) delete this.picks.keys;
+            if (!this.picks.target) delete this.picks.keys;
+            else {
+                const has = (f) => !!this.frameSubjects?.[f]?.length || (d?.frame === f && !!this.subjects.length);
+                this.picks.keys = this.picks.keys.filter((f) => f !== at || has(f));
+                if (!this.picks.keys.length) delete this.picks.keys;
+            }
         }
         this._layersKey = "";  // force the chip list to rebuild even if the key happens to match
         this.writePicks(); this.render();
