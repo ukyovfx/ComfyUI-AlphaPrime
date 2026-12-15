@@ -102,6 +102,16 @@ def test_screens_show_only_their_own_items():
     assert 'this.layers.hidden = mode !== "subject"' in body
 
 
+def test_keyframe_markers_recorded_on_select_and_find():
+    """Selecting a subject (detection or clicked point) and Find each record their frame in picks.keys; a re-Find keeps
+    the old ones, and the scrubber draws them (target ringed)."""
+    for fn in ("selectSubject(t, subs", "async pickPoint(", "async detectInner("):
+        body = js.split(fn, 1)[1].split("\n    }\n", 1)[0]
+        assert "this.noteKey(" in body, f"{fn.strip()} must record a keyframe"
+    assert "keys: old.keys" in js, "keepPicks must carry the keyframes over a re-Find"
+    assert 'el("i", isT ? "key tgt" : "key")' in js
+
+
 def test_picks_keys_written_by_js():
     """node.py reads these keys from the picks JSON; the picker must write each one."""
     read = set(re.findall(r'p\[\"(\w+)\"\]', node_py)) | set(re.findall(r'p\.get\(\"(\w+)\"', node_py))

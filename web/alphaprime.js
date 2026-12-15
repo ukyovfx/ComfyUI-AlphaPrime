@@ -114,7 +114,7 @@ const css = `
 .sm-view canvas{position:absolute;inset:0;width:100%;height:100%}
 .sm-hint{position:absolute;left:8px;bottom:8px;right:8px;background:#0a0a0ae0;border-radius:8px;padding:6px 10px;pointer-events:none;font:12px/1.45 ${SANS};color:#e8e8e8}
 .sm-dot{width:7px;height:7px;border-radius:50%}
-.sm-scrub{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-scrub>span{text-align:right;white-space:nowrap;overflow:hidden}.sm-scrub>.sm-span-btns:not(.sm-transport){justify-content:flex-end}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button{min-width:36px}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
+.sm-scrub{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:2px 8px;align-items:center;font:10.5px ${MONO};color:${BRAND.muted}}.sm-scrub input{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:16px;cursor:pointer}.sm-scrub input::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:${BRAND.amber};margin-top:-5px;border:none}.sm-scrub input::-moz-range-track{height:4px;border-radius:2px;background:#4d4d4d}.sm-scrub input::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:${BRAND.amber};border:none}.sm-markers{position:relative;height:10px;grid-column:1}.sm-markers i{position:absolute;top:2px;width:6px;height:6px;border-radius:50%;background:#ff7a1a;transform:translateX(-50%)}.sm-markers i.bad{background:${BRAND.bad};border-radius:1px}.sm-markers i.pick{cursor:pointer;width:8px;height:8px;top:1px}.sm-markers i.key{cursor:pointer;width:7px;height:7px;top:1.5px;border-radius:50%;background:${BRAND.good}}.sm-markers i.key.tgt{background:${BRAND.amber};box-shadow:0 0 0 2px #fff}.sm-markers i.pick:hover{background:#fff;box-shadow:0 0 0 2px #ff7a1a}.sm-markers .sm-span{position:absolute;top:3px;height:4px;border-radius:2px;background:${BRAND.amber};transform:none;width:auto;box-shadow:inset 2px 0 0 #fff8,inset -2px 0 0 #fff8}.sm-scrub>span{text-align:right;white-space:nowrap;overflow:hidden}.sm-scrub>.sm-span-btns:not(.sm-transport){justify-content:flex-end}.sm-span-btns{display:flex;gap:4px}.sm-transport{grid-column:1/-1}.sm-transport button{min-width:36px}.sm-transport button.on{color:${BRAND.amber};border-color:${BRAND.amber}}.sm-span-btns button{background:${BRAND.navy2};border:1px solid ${BRAND.line};color:${BRAND.muted};border-radius:5px;padding:1px 7px;font:600 10px/1.6 ${MONO};cursor:pointer}.sm-span-btns button:hover{color:${BRAND.text};border-color:${BRAND.amber}}
 .sm-seg{display:inline-flex;gap:2px;background:${BRAND.navy};border:1px solid ${BRAND.line};padding:2px}
 .sm-seg button{border:0;background:none;padding:0 14px;border-radius:6px;cursor:pointer;font:600 12px/1 ${SANS};color:${BRAND.muted}}
 .sm-seg button:hover{color:${BRAND.text}}
@@ -1456,7 +1456,14 @@ class Picker {
         this.writePicks(); this.render();
     }
 
-    /** Scrub markers: span range, cut/add keyframes (orange), failed/warning frames (red). */
+    /** Record a keyframe: the frame a subject was selected or Found on (survives re-selecting on another frame). */
+    noteKey(frame) {
+        const keys = new Set(this.picks.keys || []);
+        keys.add(frame);
+        this.picks.keys = [...keys].sort((a, b) => a - b);
+    }
+
+    /** Scrub markers: span range, selection/Find keyframes (green, target ringed), cut/add frames (orange), failed/warning frames (red). */
     updateMarkers() {
         if (!this.markers || !this.info) return;
         const total = Math.max(1, this.info.frames - 1), kids = [];
@@ -1475,6 +1482,18 @@ class Picker {
             d.onclick = (e) => { e.stopPropagation(); this.removePart(kind, i); };
             kids.push(d);
         });
+        // Keyframes: every frame a subject was selected or Found on (dots under the scrubber); the current target's
+        // frame is the ringed one. Click = jump there.
+        const tf = this.picks.target?.frame;
+        const keys = new Set([...(this.picks.keys || []), ...(tf != null ? [tf] : [])]);
+        for (const f of [...keys].filter((k) => k >= 0 && k <= this.info.frames - 1).sort((a, b) => a - b)) {
+            const isT = f === tf;
+            const d = el("i", isT ? "key tgt" : "key");
+            d.style.left = `${(f / total) * 100}%`;
+            d.title = `${isT ? "Target selected" : "Keyframe"} on frame ${this.num(f)} — click to jump`;
+            d.onclick = (e) => { e.stopPropagation(); this.seek(f); };
+            kids.push(d);
+        }
         for (const f of this.picks.failedFrames || []) {
             const d = el("i", "bad"); d.style.left = `${(f / total) * 100}%`;
             d.title = `failed on frame ${this.num(f)}`; kids.push(d);
@@ -1638,6 +1657,7 @@ class Picker {
             // detections by box overlap (ids are renumbered on every Find).
             this.picks = { ...this.keepPicks(subjects), view: this.info, prompt,
                            detect: { frame: this.frame, prompt, subjects: subjects.map(({ overlay, ...p }) => p) } };
+            this.noteKey(this.frame);
             this.subjects = subjects;
             this.writePicks();
             this.tab = "pick";
@@ -1675,7 +1695,7 @@ class Picker {
             others.push(o);
         }
         return { cuts: old.cuts, adds: old.adds, others, target, plate: old.plate, stale: old.stale, layerNames: old.layerNames,
-                 span: old.span, lastOut: old.lastOut, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
+                 span: old.span, lastOut: old.lastOut, keys: old.keys, failedFrames: (old.failedFrames || []).filter((f) => f !== this.frame) };
     }
 
     /** Detections on `frame` (pick-frame prompt) plus which one is the target (nearest to the target box). */
@@ -1862,6 +1882,7 @@ class Picker {
         // frame: where `subs` were detected. A chip shown from the nearest stored set must prompt SAM3 on THAT frame
         // (its boxes are only valid there); the scrubber may be elsewhere.
         this.picks.target = { id: t.id, frame, box: t.box };
+        this.noteKey(frame);
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
         const [tx, ty] = t.box;
@@ -1984,6 +2005,7 @@ class Picker {
         const token = Math.random().toString(36).slice(2, 10);
         const t = { frame: this.frame, x, y, points: [[x, y]], neg: [], token };
         this.picks.target = t;
+        this.noteKey(this.frame);
         this.picks.plate = this.info?.fingerprint;
         delete this.picks.stale;
         // Detections on this frame are other subjects: exclude them (nearest first), as for a detected target.
